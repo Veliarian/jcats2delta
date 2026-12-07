@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JCATS Tactical Viewer — DELTA Bridge</title>
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/layout.css" />
+  <link rel="stylesheet" href="/css/components.css" />
+  <link rel="stylesheet" href="/css/map.css" />
+  <link rel="stylesheet" href="/css/timeline.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="btnToggleSidebar" class="ghost icon-btn" title="Показати / сховати бічну панель">
+        <i data-lucide="panel-left" class="ic"></i>
+      </button>
+      <div class="brand">
+        <div class="brand-mark">
+          <i data-lucide="compass" class="ic"></i>
+        </div>
+        <h1>JCATS → DELTA</h1>
+      </div>
+      <div class="topbar-divider"></div>
+      <div class="topbar-meta">
+        <span id="clockPill" class="pill">Немає даних</span>
+        <span id="precisionPill" class="pill" style="display:none"></span>
+        <span id="eventPill" class="pill" style="display:none"></span>
+        <span id="profilePill" class="pill">Шар: default</span>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="btnQuickLoad" title="Завантажити файли логів із внутрішньої директорії jcats2delta/import/">
+        <i data-lucide="folder-open" class="ic"></i>
+        <span>З директорії</span>
+      </button>
+      <button id="btnOpenUpload">
+        <i data-lucide="upload" class="ic"></i>
+        <span>Завантажити</span>
+      </button>
+      <div class="topbar-divider"></div>
+      <button id="btnExportGeoJson" class="primary" disabled>
+        <i data-lucide="download" class="ic"></i>
+        <span>GeoJSON</span>
+      </button>
+      <button id="btnExportNvg" disabled>
+        <i data-lucide="file-code-2" class="ic"></i>
+        <span>NVG</span>
+      </button>
+    </div>
+  </header>
+
+  <div id="workspace" class="workspace">
+    <!-- Left Collapsible Sidebar with Accordion Sections -->
+    <aside class="sidebar">
+      <details class="acc-section" open>
+        <summary class="acc-summary">
+          <i data-lucide="database" class="ic acc-icon"></i>
+          <span>Джерело та час</span>
+          <span id="fileCountBadge" class="acc-meta mono">0 файлів</span>
+          <i data-lucide="chevron-down" class="ic-sm acc-chevron"></i>
+        </summary>
+        <div class="acc-body">
+          <div id="loadedFilesList" class="muted" style="font-size:11.5px;margin-bottom:8px;">
+            Скопіюйте логи в папку <b>import/</b> та натисніть «З директорії», або оберіть файли вручну.
+          </div>
+          <div id="quickLogDirButtons" style="display:none;gap:5px;margin-bottom:8px;flex-wrap:wrap;"></div>
+          <div class="field" id="clockSelectWrap" style="display:none">
+            <label class="lbl" for="clockSelect">Зріз симуляції (CLOCK)</label>
+            <select id="clockSelect"></select>
+          </div>
+          <div class="field">
+            <label class="lbl" for="simStartInput">Час старту розіграшу (для Delta)</label>
+            <input type="datetime-local" id="simStartInput" />
+          </div>
+        </div>
+      </details>
+
+      <details class="acc-section" open>
+        <summary class="acc-summary">
+          <i data-lucide="layers" class="ic acc-icon"></i>
+          <span>Тактичні оверлеї</span>
+          <span id="overlayCountBadge" class="acc-meta mono">0</span>
+          <i data-lucide="chevron-down" class="ic-sm acc-chevron"></i>
+        </summary>
+        <div class="acc-body">
+          <div style="display:flex;gap:5px;margin-bottom:8px;">
+            <button id="btnUploadOverlay" class="sm" style="flex:1;justify-content:center;">
+              <i data-lucide="upload" class="ic-sm"></i>
+              <span>Імпорт файлу</span>
+            </button>
+            <button id="btnLoadDefaultOverlays" class="sm" style="display:none;" title="Завантажити всі оверлеї з папки jcats-overlays/">
+              <i data-lucide="folder-open" class="ic-sm"></i>
+              <span>З папки</span>
+            </button>
+            <input type="file" id="overlayFileInput" accept=".cacx,.cac,.kml,.kmz,.geojson,.json,.nvg" multiple style="display:none;" />
+          </div>
+          <div id="overlaysList"></div>
+        </div>
+      </details>
+
+      <details class="acc-section" open>
+        <summary class="acc-summary">
+          <i data-lucide="eye" class="ic acc-icon"></i>
+          <span>Режим розвідки</span>
+          <i data-lucide="chevron-down" class="ic-sm acc-chevron" style="margin-left:auto;"></i>
+        </summary>
+        <div class="acc-body">
+          <label class="check-row">
+            <input type="radio" name="fowMode" value="ground_truth" checked />
+            <span>Уся обстановка (Ground Truth)</span>
+          </label>
+          <label class="check-row">
+            <input type="radio" name="fowMode" value="ever_spotted" />
+            <span>Туман війни: виявлений противник</span>
+          </label>
+          <label class="check-row">
+            <input type="radio" name="fowMode" value="currently_tracked" />
+            <span>Туман війни: активний контакт</span>
+          </label>
+          <div id="fowOptionsWrap" class="sub-divider" style="display:none;">
+            <label class="check-row">
+              <input type="checkbox" id="chkLastSpottedCoords" checked />
+              <span>Останні координати AQ при втраті</span>
+            </label>
+            <div class="field" style="margin-top:6px;">
+              <label class="lbl">Сторони-спостерігачі:</label>
+              <div id="observerSidesBox"></div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <details class="acc-section" open>
+        <summary class="acc-summary">
+          <i data-lucide="sliders-horizontal" class="ic acc-icon"></i>
+          <span>Фільтри та сторони</span>
+          <i data-lucide="chevron-down" class="ic-sm acc-chevron" style="margin-left:auto;"></i>
+        </summary>
+        <div class="acc-body">
+          <label class="check-row">
+            <input type="checkbox" id="chkHideMounted" checked />
+            <span>Ховати десант у техніці</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="chkIncludeAggregated" />
+            <span>Агреговані підрозділи (830)</span>
+          </label>
+          <div id="aggEchelonPanel" class="sub-panel" style="display:none;">
+            <div class="field" style="margin-bottom:6px;">
+              <label class="lbl" for="selAggEchelonMode">Рівень агрегатів (глибина)</label>
+              <select id="selAggEchelonMode">
+                <option value="all" selected>Усі агрегати (830)</option>
+                <option value="16">Тільки батальйони+ (Бат+)</option>
+                <option value="15">До рот / батарей (Бат + Рота)</option>
+                <option value="14">До взводів (Бат + Рота + Взвод)</option>
+                <option value="12">До відділень (усі рівні)</option>
+                <option value="custom">Обрані рівні вручну</option>
+              </select>
+            </div>
+            <div id="aggEchelonChips" class="agg-chips"></div>
+            <label class="check-row" style="margin-top:5px;" title="Обчислювати позицію розгорнутих рот/батальйонів за центром їхньої живої техніки">
+              <input type="checkbox" id="chkSynthAgg830" checked />
+              <span>Позиції розгорнутих 830 (центр)</span>
+            </label>
+            <button id="btnAggOnlyMode" class="sm" style="width:100%;justify-content:center;margin-top:6px;">
+              <i data-lucide="layers" class="ic-sm"></i>
+              <span>Лише агрегати (штабний вид)</span>
+            </button>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="chkIncludeDismounts" checked />
+            <span>Спішена піхота (400)</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="chkIncludeDestroyed" checked />
+            <span>Знищені об'єкти (Status=4)</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="chkOnlyMoving" />
+            <span>Тільки в русі (Speed &gt; 0)</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="chkStripIdSuffix" />
+            <span>Прибрати суфікс _ID із назв</span>
+          </label>
+
+          <div class="field sub-divider">
+            <label class="lbl">Класи платформ</label>
+            <div id="platClassFilters"></div>
+          </div>
+
+          <div class="field sub-divider">
+            <label class="lbl">Сторони, сили та приналежність</label>
+            <div id="sidesForcesTree" class="muted">Немає даних</div>
+          </div>
+        </div>
+      </details>
+
+      <details class="acc-section">
+        <summary class="acc-summary">
+          <i data-lucide="layers" class="ic acc-icon"></i>
+          <span>Налаштування експорту Delta</span>
+          <i data-lucide="chevron-down" class="ic-sm acc-chevron" style="margin-left:auto;"></i>
+        </summary>
+        <div class="acc-body">
+          <div class="field">
+            <label class="lbl" for="profileSelect">Профіль шару (UUID4)</label>
+            <div style="display:flex;gap:5px;">
+              <select id="profileSelect" style="flex:1"></select>
+              <button id="btnNewProfile" class="sm" title="Створити новий профіль шару">
+                <i data-lucide="plus" class="ic-sm"></i>
+              </button>
+            </div>
+            <div id="profileHint" class="muted" style="font-size:10.5px;margin-top:4px;"></div>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="chkStableUuids" checked />
+            <span>Стабільні UUID4 (оновлення шару)</span>
+          </label>
+          <div style="display:flex;gap:6px;margin-top:6px;">
+            <button id="btnResetUuids" class="sm danger-btn" style="flex:1;justify-content:center;">
+              <i data-lucide="rotate-ccw" class="ic-sm"></i>
+              <span>Скинути UUID профілю</span>
+            </button>
+          </div>
+
+          <div class="field sub-divider">
+            <label class="lbl" for="selSidcContext">Контекст SIDC (поз. 3)</label>
+            <select id="selSidcContext">
+              <option value="0" selected>0 — Reality (Delta)</option>
+              <option value="1">1 — Exercise</option>
+              <option value="2">2 — Simulation</option>
+            </select>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <div class="field">
+              <label class="lbl" for="selRelFriend">Дост. (Свої)</label>
+              <select id="selRelFriend">
+                <option value="A1" selected>A1</option>
+                <option value="B2">B2</option>
+                <option value="C3">C3</option>
+                <option value="">Немає</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="lbl" for="selRelHostile">Дост. (Ворог)</label>
+              <select id="selRelHostile">
+                <option value="A1">A1</option>
+                <option value="B2" selected>B2</option>
+                <option value="C3">C3</option>
+                <option value="D4">D4</option>
+                <option value="">Немає</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </details>
+    </aside>
+
+    <!-- Right Main Panel -->
+    <main class="main">
+      <!-- Slim Combined Tabs + Summary Strip -->
+      <div class="main-header">
+        <nav class="tabs">
+          <button class="tab-btn active" data-tab="map">
+            <i data-lucide="map" class="ic"></i>
+            <span>Карта та Реплей</span>
+          </button>
+          <button class="tab-btn" data-tab="objects">
+            <i data-lucide="table-2" class="ic"></i>
+            <span>Об'єкти</span>
+            <span id="tabObjectsCount" class="tab-count">0</span>
+          </button>
+          <button class="tab-btn" data-tab="mappings">
+            <i data-lucide="crosshair" class="ic"></i>
+            <span>Мапінг SIDC</span>
+            <span id="tabMappingsCount" class="tab-count">0</span>
+          </button>
+        </nav>
+
+        <div class="summary-strip">
+          <span class="stat-item">Всього <strong id="kpiTotal">0</strong></span>
+          <span class="stat-sep"></span>
+          <span class="stat-item"><i class="stat-dot friend"></i><strong id="kpiFriend">0</strong></span>
+          <span class="stat-item"><i class="stat-dot hostile"></i><strong id="kpiHostile">0</strong></span>
+          <span class="stat-sep"></span>
+          <span class="stat-item" title="Пошкоджені"><i class="stat-dot warn"></i><strong id="kpiDamaged">0</strong></span>
+          <span class="stat-item" title="Знищені"><i class="stat-dot danger"></i><strong id="kpiDestroyed">0</strong></span>
+          <span class="stat-sep"></span>
+          <span class="stat-item" id="kpiUnmappedCard" title="Типи без точного мапінгу">Без мап. <strong id="kpiUnmapped">0</strong></span>
+          <span id="kpiSkippedSummary" class="muted" style="font-size:11px;display:none;"></span>
+          <span id="kpiDeltaLimit" class="mono muted" style="font-size:11px;">0 / 6500</span>
+        </div>
+      </div>
+
+      <div id="warningsBanner" class="warnings-banner"></div>
+
+      <!-- TAB 1: TACTICAL MAP & AAR REPLAY -->
+      <section id="pane-map" class="tab-pane active">
+        <div class="map-workspace">
+          <div class="map-container">
+            <canvas id="tacticalMap"></canvas>
+            <div class="map-overlay-top">
+              <div class="map-control-group">
+                <button id="btnMapFit" title="Показати всі об'єкти">
+                  <i data-lucide="maximize-2" class="ic-sm"></i>
+                </button>
+                <button id="btnMapZoomIn" title="Збільшити">
+                  <i data-lucide="plus" class="ic-sm"></i>
+                </button>
+                <button id="btnMapZoomOut" title="Зменшити">
+                  <i data-lucide="minus" class="ic-sm"></i>
+                </button>
+              </div>
+
+              <div class="map-control-group">
+                <label class="map-toggle-pill">
+                  <input type="checkbox" id="chkMapTrails" checked />
+                  <span>Сліди</span>
+                </label>
+                <label class="map-toggle-pill">
+                  <input type="checkbox" id="chkMapCombatFx" checked />
+                  <span>Вогонь</span>
+                </label>
+                <label class="map-toggle-pill" title="Інженерні загородження, мінні поля, окопи та вирви">
+                  <input type="checkbox" id="chkMapBarriers" checked />
+                  <span>Інж.</span>
+                </label>
+                <label class="map-toggle-pill" title="Тактичні оверлеї (JCATS .cacx / KML / GeoJSON / NVG)">
+                  <input type="checkbox" id="chkMapOverlays" checked />
+                  <span>Оверлеї</span>
+                </label>
+                <label class="map-toggle-pill">
+                  <input type="checkbox" id="chkMapArrows" checked />
+                  <span>Вектори</span>
+                </label>
+                <label class="map-toggle-pill">
+                  <input type="checkbox" id="chkMapLabels" />
+                  <span>Підписи</span>
+                </label>
+                <label class="map-toggle-pill">
+                  <input type="checkbox" id="chkMapTiles" />
+                  <span>OSM</span>
+                </label>
+              </div>
+
+              <button id="btnToggleBattleLog" class="sm">
+                <i data-lucide="scroll-text" class="ic-sm"></i>
+                <span>Журнал бою</span>
+                <span id="battleLogCount" class="tab-count">0</span>
+              </button>
+            </div>
+            <div id="mapCoords" class="map-coords">Lat: — , Lon: —</div>
+            <div id="mapPopup" class="map-popup"></div>
+          </div>
+
+          <aside id="battleLogDrawer" class="battle-log-drawer collapsed">
+            <div class="battle-log-header">
+              <div class="battle-log-title-row">
+                <span>
+                  <i data-lucide="scroll-text" class="ic"></i>
+                  Журнал подій бою
+                </span>
+                <button id="btnCloseBattleLog" class="ghost icon-btn" title="Закрити">
+                  <i data-lucide="x" class="ic-sm"></i>
+                </button>
+              </div>
+              <div class="battle-log-filters">
+                <button class="chip active" data-bl-filter="key">Ураження</button>
+                <button class="chip" data-bl-filter="kill">Знищення</button>
+                <button class="chip" data-bl-filter="mine">Міни / Інж.</button>
+                <button class="chip" data-bl-filter="arty">Артилерія</button>
+                <button class="chip" data-bl-filter="all">Усі</button>
+              </div>
+            </div>
+            <div id="battleLogList" class="battle-log-list">
+              <div class="muted" style="text-align:center;padding:24px;">Немає бойових подій (завантажте datevent0000.dat).</div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB 2: OBJECTS TABLE -->
+      <section id="pane-objects" class="tab-pane">
+        <div class="tab-toolbar">
+          <div class="search-box">
+            <i data-lucide="search" class="ic-sm search-ic"></i>
+            <input type="search" id="searchObjects" placeholder="Пошук за назвою, типом, ID, підрозділом..." style="width:280px;" />
+          </div>
+          <button class="chip active" data-quick="all">Усі</button>
+          <button class="chip" data-quick="friend">Свої</button>
+          <button class="chip" data-quick="hostile">Противник</button>
+          <button class="chip" data-quick="losses">Втрати / Пошк.</button>
+          <button class="chip" data-quick="moving">У русі</button>
+          <span style="margin-left:auto;display:flex;gap:6px;">
+            <button id="btnClearManualExclusions" class="sm" style="display:none;">
+              <i data-lucide="rotate-ccw" class="ic-sm"></i>
+              <span>Повернути виключені (<span id="manualExclCount">0</span>)</span>
+            </button>
+          </span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:30px;"></th>
+                <th style="width:46px;">Знак</th>
+                <th>Назва / ID</th>
+                <th>Тип JCATS</th>
+                <th>Сторона / Сили</th>
+                <th>Статус / Розвідка</th>
+                <th>Координати</th>
+                <th>Рух</th>
+                <th>SIDC (20)</th>
+                <th style="width:42px;"></th>
+              </tr>
+            </thead>
+            <tbody id="objectsTableBody">
+              <tr><td colspan="10" class="muted" style="text-align:center;padding:40px;">Завантажте файли JCATS, щоб побачити обстановку.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 3: SIDC MAPPING MANAGER -->
+      <section id="pane-mappings" class="tab-pane">
+        <div class="tab-toolbar">
+          <div class="search-box">
+            <i data-lucide="search" class="ic-sm search-ic"></i>
+            <input type="search" id="searchMappings" placeholder="Фільтр за UNITTYPE, SYMBOL або SIDC..." style="width:280px;" />
+          </div>
+          <label class="check-row" style="margin:0;">
+            <input type="checkbox" id="chkOnlyUnmapped" />
+            <span>Тільки без точного мапінгу</span>
+          </label>
+          <span style="margin-left:auto;display:flex;gap:6px;">
+            <button id="btnExportMappings" class="sm">
+              <i data-lucide="download" class="ic-sm"></i>
+              <span>Експорт JSON</span>
+            </button>
+            <button id="btnImportMappings" class="sm">
+              <i data-lucide="upload" class="ic-sm"></i>
+              <span>Імпорт JSON</span>
+            </button>
+            <input type="file" id="inputImportMappings" accept=".json" style="display:none;" />
+          </span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:32px;"></th>
+                <th>Клас</th>
+                <th>UNITTYPE / SYMBOL</th>
+                <th style="text-align:center;">К-сть</th>
+                <th style="text-align:center;">Свій</th>
+                <th style="text-align:center;">Ворог</th>
+                <th>Опис (Delta)</th>
+                <th>Template SIDC</th>
+                <th>Джерело</th>
+                <th>Дія</th>
+              </tr>
+            </thead>
+            <tbody id="mappingsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- DOCKED MINIMALIST REPLAY TIMELINE BAR -->
+      <div id="timelineBar" class="timeline-bar">
+        <div class="tl-controls">
+          <button id="btnTlStart" class="ghost" title="На початок (Home)">
+            <i data-lucide="skip-back" class="ic"></i>
+          </button>
+          <button id="btnTlPrev" class="ghost" title="Крок назад −1 хв">
+            <i data-lucide="rewind" class="ic"></i>
+          </button>
+          <button id="btnTlPlay" class="primary play-btn" title="Відтворити / Пауза (Space)">
+            <i data-lucide="play" class="ic"></i>
+          </button>
+          <button id="btnTlNext" class="ghost" title="Крок вперед +1 хв">
+            <i data-lucide="fast-forward" class="ic"></i>
+          </button>
+          <button id="btnTlEnd" class="ghost" title="На кінець (End)">
+            <i data-lucide="skip-forward" class="ic"></i>
+          </button>
+          <select id="selReplaySpeed" class="tl-speed" title="Швидкість відтворення (1× = реальний час)">
+            <option value="1" selected>1×</option>
+            <option value="2">2×</option>
+            <option value="5">5×</option>
+            <option value="10">10×</option>
+            <option value="15">15×</option>
+            <option value="30">30×</option>
+            <option value="60">60×</option>
+            <option value="120">120×</option>
+          </select>
+          <button id="btnTlLoop" class="ghost" title="Зациклити відтворення">
+            <i data-lucide="repeat" class="ic"></i>
+          </button>
+        </div>
+
+        <div id="timelineScrubberWrap" class="tl-scrubber-wrap">
+          <canvas id="timelineCanvas"></canvas>
+          <div id="timelineTooltip" class="tl-tooltip"></div>
+        </div>
+
+        <div class="tl-clock-box">
+          <div id="replayClockMain" class="tl-clock-main">T+00:00</div>
+          <div id="replayClockSub" class="tl-clock-sub">з T+00:00</div>
+          <div class="tl-legend">
+            <span><i class="tl-dot" style="background:#dc2626;"></i>Знищ.</span>
+            <span><i class="tl-dot" style="background:#d97706;"></i>Пошк.</span>
+            <span><i class="tl-dot" style="background:#64748b;"></i>Вогонь</span>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL: UPLOAD FILES -->
+  <div id="uploadModal" class="modal-backdrop">
+    <div class="modal" style="width:min(580px,95vw);">
+      <div class="modal-header">
+        <h2>
+          <i data-lucide="upload" class="ic"></i>
+          <span>Завантаження файлів JCATS</span>
+        </h2>
+        <button class="ghost icon-btn" data-close-modal="uploadModal" title="Закрити">
+          <i data-lucide="x" class="ic"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="dropzone" class="dropzone">
+          <div style="margin-bottom:8px;color:var(--text-secondary);">
+            <i data-lucide="folder-up" class="ic-lg"></i>
+          </div>
+          <div style="font-weight:600;margin-bottom:4px;">Перетягніть файли сюди (можна одразу всі разом)</div>
+          <div class="muted" style="font-size:11.5px;margin-bottom:12px;">
+            Автоматично розпізнаються <b>datspot_temp.dat</b> / <b>*datspot0000.dat</b>, <b>*datorg0000.dat</b> та <b>*datevent0000.dat</b>
+          </div>
+          <button id="btnPickMulti" class="primary">
+            <i data-lucide="folder-open" class="ic"></i>
+            <span>Обрати файли на диску</span>
+          </button>
+          <input type="file" id="inputMultiFiles" multiple accept=".dat,.csv,.txt" style="display:none;" />
+        </div>
+
+        <div style="display:grid;gap:10px;margin-top:14px;">
+          <div class="field">
+            <label class="lbl">1. DATSPOT (обов'язковий): <b>datspot_temp.dat</b> або <b>*datspot0000.dat</b></label>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input type="file" id="fileDatspot" accept=".dat,.csv,.txt" />
+              <span id="lblFileDatspot" class="muted mono" style="font-size:11px;"></span>
+            </div>
+          </div>
+          <div class="field">
+            <label class="lbl">2. DATORG (рекомендовано): <b>*datorg0000.dat</b></label>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input type="file" id="fileDatorg" accept=".dat,.txt" />
+              <span id="lblFileDatorg" class="muted mono" style="font-size:11px;"></span>
+            </div>
+          </div>
+          <div class="field">
+            <label class="lbl">3. DATEVENT (опціонально — «Туман війни» та журнал бою): <b>*datevent0000.dat</b></label>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input type="file" id="fileDatevent" accept=".dat,.txt" />
+              <span id="lblFileDatevent" class="muted mono" style="font-size:11px;"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button data-close-modal="uploadModal">Скасувати</button>
+        <button id="btnSubmitUpload" class="primary">Обробити файли</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: BUILT-IN SIDC PICKER (APP-6D) -->
+  <div id="sidcModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>
+          <i data-lucide="crosshair" class="ic"></i>
+          <span>Конструктор символу APP-6D (SIDC)</span>
+        </h2>
+        <button class="ghost icon-btn" data-close-modal="sidcModal" title="Закрити">
+          <i data-lucide="x" class="ic"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="pickerTargetInfo" class="info-box"></div>
+
+        <div class="picker-grid">
+          <div>
+            <div class="field">
+              <label class="lbl">Пошук символу APP-6D (назва або 6-значний код)</label>
+              <div class="search-box" style="width:100%;">
+                <i data-lucide="search" class="ic-sm search-ic"></i>
+                <input type="search" id="pickerSearch" placeholder="Наприклад: tank, mortar, drone, infantry, sniper, 121100..." style="width:100%;" />
+              </div>
+              <div id="pickerSearchResults" class="search-results" style="display:none;"></div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="field">
+                <label class="lbl" for="pickerSymbolSet">Symbol Set (поз. 5–6)</label>
+                <select id="pickerSymbolSet"></select>
+              </div>
+              <div class="field">
+                <label class="lbl" for="pickerAmplifier">Ешелон / Мобільність (поз. 9–10)</label>
+                <select id="pickerAmplifier"></select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="lbl" for="pickerMainIcon">Основний знак — Entity / Type / Subtype (поз. 11–16)</label>
+              <select id="pickerMainIcon"></select>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="field">
+                <label class="lbl" for="pickerMod1">Модифікатор 1 (поз. 17–18)</label>
+                <select id="pickerMod1"></select>
+              </div>
+              <div class="field">
+                <label class="lbl" for="pickerMod2">Модифікатор 2 (поз. 19–20)</label>
+                <select id="pickerMod2"></select>
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="field">
+                <label class="lbl" for="pickerHqTfd">HQ / Task Force / Dummy (поз. 8)</label>
+                <select id="pickerHqTfd">
+                  <option value="0">0 — Немає</option>
+                  <option value="1">1 — Хибний (Feint/Dummy)</option>
+                  <option value="2">2 — Штаб (HQ)</option>
+                  <option value="3">3 — Хибний штаб</option>
+                  <option value="4">4 — Тактична група (TF)</option>
+                  <option value="6">6 — Штаб ТГ (TF HQ)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="lbl" for="pickerRawSidc">20-значний SIDC (ручний ввід)</label>
+                <input type="text" id="pickerRawSidc" class="mono" maxlength="20" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="lbl" for="pickerLabel">Опис для таблиці мапінгу</label>
+              <input type="text" id="pickerLabel" placeholder="Наприклад: БТР-82А / Механізований взвод" />
+            </div>
+          </div>
+
+          <div>
+            <div class="picker-preview-box">
+              <div style="font-weight:600;font-size:12px;">Перегляд символу</div>
+              <div class="picker-preview-row">
+                <div style="text-align:center;">
+                  <div id="prevFriend"></div>
+                  <div style="font-size:10.5px;color:#475569;">Свій (03)</div>
+                </div>
+                <div style="text-align:center;">
+                  <div id="prevHostile"></div>
+                  <div style="font-size:10.5px;color:#475569;">Ворог (06)</div>
+                </div>
+              </div>
+              <div class="picker-preview-row">
+                <div style="text-align:center;">
+                  <div id="prevDamaged"></div>
+                  <div style="font-size:10.5px;color:#475569;">Пошкодж. (3)</div>
+                </div>
+                <div style="text-align:center;">
+                  <div id="prevDestroyed"></div>
+                  <div style="font-size:10.5px;color:#475569;">Знищ. (4)</div>
+                </div>
+              </div>
+              <div id="prevSidcText" class="mono" style="font-size:11px;background:#e2e8f0;padding:4px 8px;border-radius:4px;word-break:break-all;"></div>
+            </div>
+            <div class="muted" style="font-size:11px;margin-top:8px;">
+              Приналежність та статус підставляються автоматично для кожного об'єкта.
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnPickerReset" class="danger-btn" style="margin-right:auto;">
+          <i data-lucide="rotate-ccw" class="ic-sm"></i>
+          <span>Скинути до базового</span>
+        </button>
+        <button data-close-modal="sidcModal">Скасувати</button>
+        <button id="btnPickerSave" class="primary">
+          <i data-lucide="save" class="ic-sm"></i>
+          <span>Зберегти</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/vendor/lucide.min.js"></script>
+  <script src="/vendor/milsymbol.js"></script>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

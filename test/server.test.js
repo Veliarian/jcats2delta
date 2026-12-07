@@ -1,0 +1,147 @@
+/**
+ * HTTP integration tests for modular server routes & static frontend tree.
+ */
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { createServer } from '../src/server/app.js';
+
+const STATIC_ROUTES = [
+  '/',
+  '/css/tokens.css',
+  '/css/layout.css',
+  '/css/components.css',
+  '/css/map.css',
+  '/css/timeline.css',
+  '/vendor/milsymbol.js',
+  '/vendor/lucide.min.js',
+  '/js/main.js',
+  '/js/state.js',
+  '/js/api.js',
+  '/js/utils/dom.js',
+  '/js/utils/icons.js',
+  '/js/utils/symbols.js',
+  '/js/map/projection.js',
+  '/js/map/TacticalMap.js',
+  '/js/map/mapPopup.js',
+  '/js/map/layers/gridAndTiles.js',
+  '/js/map/layers/overlaysLayer.js',
+  '/js/map/layers/barriersLayer.js',
+  '/js/map/layers/trailsLayer.js',
+  '/js/map/layers/unitsLayer.js',
+  '/js/map/layers/combatFxLayer.js',
+  '/js/replay/replayEngine.js',
+  '/js/replay/replayController.js',
+  '/js/replay/timelineScrubber.js',
+  '/js/replay/battleLog.js',
+  '/js/ui/sidebar.js',
+  '/js/ui/overlaysPanel.js',
+  '/js/ui/objectsTable.js',
+  '/js/ui/mappingsTable.js',
+  '/js/ui/sidcPickerModal.js',
+  '/js/ui/uploadModal.js',
+];
+
+export async function runServerTests() {
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'jcats2delta-srv-'));
+  const tmpImport = fs.mkdtempSync(path.join(os.tmpdir(), 'jcats2delta-imp-'));
+  const server = createServer({ dataDir: tmpData, importDir: tmpImport });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 0. Empty import/ directory returns clean 404 hint
+    const emptyImp = await fetch(`${base}/api/load-default`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dir: 'import' }),
+    });
+    assert.equal(emptyImp.status, 404);
+    // 1. All modular CSS, JS & vendor routes
+    for (const route of STATIC_ROUTES) {
+      const r = await fetch(`${base}${route}`);
+      assert.equal(r.status, 200, `GET ${route} expected 200`);
+      const text = await r.text();
+      assert.ok(text.length > 50, `GET ${route} should be non-empty`);
+    }
+
+    // 2. APP-6D catalog includes SS=25 Control Measures + DELTA custom extensions
+    const catalog = await (await fetch(`${base}/api/milstd`)).json();
+    assert.ok(catalog['10'] && catalog['15'] && catalog['25'] && catalog['27']);
+    assert.ok(catalog['10'].mainIcons.some((i) => i.code === '129800'));
+
+    // 3. Load default jcats-logs, preview, timeline, and exports
+    const meta = await (await fetch(`${base}/api/load-default`, { method: 'POST' })).json();
+    assert.equal(meta.loaded, true);
+    assert.equal(meta.availableClocks.length, 26);
+
+    const prev = await (await fetch(`${base}/api/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clock: 25, options: { hideMountedPassengers: true, includeAggregated: false } }),
+    })).json();
+    assert.equal(prev.items.length, 627);
+    assert.equal(prev.stats.unmappedKeys.length, 0);
+
+    const tl = await (await fetch(`${base}/api/timeline`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ options: { hideMountedPassengers: true, includeAggregated: false } }),
+    })).json();
+    assert.equal(tl.clocks.length, 26);
+    assert.equal(tl.entityCount, 627);
+
+    const geoRes = await fetch(`${base}/api/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ format: 'geojson', clock: 25, profile: 'srv_test', options: { hideMountedPassengers: true, includeAggregated: false } }),
+    });
+    assert.equal(geoRes.status, 200);
+    assert.equal(Number(geoRes.headers.get('X-Export-Count')), 627);
+
+    const nvgRes = await fetch(`${base}/api/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ format: 'nvg', clock: 25, profile: 'srv_test', options: { hideMountedPassengers: true, includeAggregated: false, fogOfWarMode: 'ever_spotted' } }),
+    });
+    assert.equal(nvgRes.status, 200);
+    assert.equal(Number(nvgRes.headers.get('X-Export-Count')), 589);
+
+    // 4. Overlays REST API (upload, patch, export-geojson, delete)
+    const ovlUp = await (await fetch(`${base}/api/overlays/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filename: 'test.cacx',
+        content: '<JcatsCacFile><CacOverlay Name="TestOvl"><Primitives><Circle Color="blue" Radius="500" Lat="49.27" Lon="27.23"/></Primitives></CacOverlay></JcatsCacFile>',
+      }),
+    })).json();
+    assert.equal(ovlUp.created.length, 1);
+    const ovlId = ovlUp.created[0].id;
+
+    const ovlPatch = await (await fetch(`${base}/api/overlays/${ovlId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ opacity: 0.5, visible: false }),
+    })).json();
+    assert.equal(ovlPatch.overlay.opacity, 0.5);
+    assert.equal(ovlPatch.overlay.visible, false);
+
+    const ovlGeo = await (await fetch(`${base}/api/overlays/${ovlId}/export-geojson`)).json();
+    assert.equal(ovlGeo.type, 'FeatureCollection');
+    assert.equal(ovlGeo.features.length, 1);
+
+    const ovlDel = await (await fetch(`${base}/api/overlays/${ovlId}`, { method: 'DELETE' })).json();
+    assert.equal(ovlDel.overlays.length, 0);
+
+    console.log(`✓ [server.test.js] All ${STATIC_ROUTES.length} static modules + REST API routes verified`);
+  } finally {
+    server.close();
+    fs.rmSync(tmpData, { recursive: true, force: true });
+    fs.rmSync(tmpImport, { recursive: true, force: true });
+  }
+}

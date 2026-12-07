@@ -1,0 +1,284 @@
+/**
+ * Frontend Application Bootstrap: wires map, replay controller, timeline scrubber,
+ * battle log, sidebar, tables, modals, and Delta export actions.
+ */
+
+import { $, showToast } from './utils/dom.js';
+import { refreshIcons } from './utils/icons.js';
+import { state, collectOptions, getNearestSnapshotClock } from './state.js';
+import { apiJson, fetchExportBlob } from './api.js';
+import { TacticalMap } from './map/TacticalMap.js';
+import { showMapPopup } from './map/mapPopup.js';
+import { TimelineScrubber } from './replay/timelineScrubber.js';
+import { createReplayController } from './replay/replayController.js';
+import { renderBattleLogList, bindBattleLogControls } from './replay/battleLog.js';
+import { applySessionMeta, renderProfiles, bindSidebarControls } from './ui/sidebar.js';
+import { renderStaticKpiMetadata, renderObjectsTable, bindObjectsTableControls } from './ui/objectsTable.js';
+import { renderMappingsTable, bindMappingsControls } from './ui/mappingsTable.js';
+import { initSidcPickerData, openSidcPicker, bindSidcPickerControls } from './ui/sidcPickerModal.js';
+import { bindUploadModal } from './ui/uploadModal.js';
+import { initOverlaysPanel } from './ui/overlaysPanel.js';
+
+let mapInstance = null;
+let scrubber = null;
+let replay = null;
+let previewTimer = null;
+let wasPlayingBeforeScrub = false;
+
+function schedulePreview(fitMap = false) {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => refreshPreview({ fitMap }), 90);
+}
+
+function renderObjects() {
+  renderObjectsTable({
+    onExcludeChange: () => schedulePreview(),
+    onEditSidc: openSidcPicker,
+  });
+}
+
+function renderMappings() {
+  renderMappingsTable({
+    onToggleExclude: () => schedulePreview(),
+    onEditSidc: openSidcPicker,
+  });
+}
+
+function switchTab(tabName) {
+  state.activeTab = tabName;
+  document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabName));
+  document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === `pane-${tabName}`));
+  if (tabName === 'map') {
+    mapInstance?.resize();
+    if (state.timeline) replay.renderAt(state.replayTime, { fitMap: false });
+  } else if (tabName === 'objects') {
+    renderObjects();
+  }
+}
+
+async function refreshPreview({ fitMap = false } = {}) {
+  if (!state.meta?.loaded) return;
+  try {
+    const opts = collectOptions();
+    const [prevRes, tlRes] = await Promise.all([
+      apiJson('/api/preview', { method: 'POST', body: JSON.stringify({ clock: state.activeClock, options: opts }) }),
+      apiJson('/api/timeline', { method: 'POST', body: JSON.stringify({ options: opts }) }),
+    ]);
+
+    state.stats = prevRes.stats;
+    state.uniqueTypes = prevRes.uniqueTypes;
+    state.timeline = tlRes;
+
+    if (tlRes.clocks.length > 0) {
+      state.replayTime = Math.max(tlRes.minClock, Math.min(tlRes.maxClock, state.replayTime));
+    }
+
+    scrubber?.resize();
+    scrubber?.setData({
+      clocks: tlRes.clocks,
+      combatEvents: tlRes.combatEvents,
+      currentTime: state.replayTime,
+    });
+
+    if (fitMap && tlRes.combatEvents.some((e) => e.kind !== 'fire')) {
+      $('battleLogDrawer').classList.remove('collapsed');
+      mapInstance?.resize();
+    }
+
+    renderStaticKpiMetadata();
+    renderMappings();
+    renderBattleLogList({
+      onJumpToEvent: (ev) => {
+        if (state.isPlaying) replay.stop();
+        replay.seek(ev.t, { focusEvent: ev });
+      },
+    });
+    replay.renderAt(state.replayTime, { fitMap, updateTable: true });
+  } catch (err) {
+    showToast(`Помилка оновлення: ${err.message}`);
+  }
+}
+
+async function triggerExport(format) {
+  if (!state.meta?.loaded) return;
+  try {
+    const exportClock = getNearestSnapshotClock(state.replayTime);
+    const { blob, filename, count } = await fetchExportBlob({
+      format,
+      clock: exportClock,
+      profile: $('profileSelect').value || 'default',
+      stableUuids: $('chkStableUuids').checked,
+      includeAltitude: true,
+      options: collectOptions(),
+    });
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+
+    renderProfiles(await apiJson('/api/state'));
+    showToast(`Експортовано ${count} об'єктів (T+${exportClock} хв) у ${filename}`);
+  } catch (err) {
+    showToast(`Помилка експорту: ${err.message}`, 5000);
+  }
+}
+
+async function init() {
+  refreshIcons();
+  const [milstd, meta] = await Promise.all([apiJson('/api/milstd'), apiJson('/api/state')]);
+  initSidcPickerData(milstd);
+
+  mapInstance = new TacticalMap($('tacticalMap'), {
+    onSelect: (item) => showMapPopup(item, { onEditSidc: openSidcPicker }),
+    onHoverCoords: (lat, lon) => {
+      $('mapCoords').textContent = `Lat: ${lat.toFixed(5)}°N , Lon: ${lon.toFixed(5)}°E`;
+    },
+  });
+
+  scrubber = new TimelineScrubber($('timelineCanvas'), $('timelineTooltip'), {
+    onScrubStart: () => {
+      wasPlayingBeforeScrub = state.isPlaying;
+      if (state.isPlaying) replay.pauseWithoutSync();
+    },
+    onSeek: (t, fromScrub) => replay.seek(t, { fromScrub }),
+    onScrubEnd: (t) => {
+      replay.seek(t, { fromScrub: false });
+      if (wasPlayingBeforeScrub) replay.start();
+    },
+  });
+
+  replay = createReplayController({
+    mapInstance,
+    scrubber,
+    onSwitchTab: switchTab,
+    onRenderTable: renderObjects,
+  });
+  replay.bindControls();
+
+  // Tabs & modal close buttons
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+  document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => $(btn.dataset.closeModal).classList.remove('open'));
+  });
+
+  // Collapsible sidebar toggle
+  $('btnToggleSidebar').addEventListener('click', () => {
+    $('workspace').classList.toggle('sidebar-collapsed');
+    setTimeout(() => {
+      mapInstance?.resize();
+      scrubber?.resize();
+    }, 180);
+  });
+
+  // Topbar & quick-folder actions
+  async function loadFolder(dirId, label) {
+    try {
+      replay.stop();
+      showToast(`Завантажую файли з ${label}...`);
+      const newMeta = await apiJson('/api/load-default', {
+        method: 'POST',
+        body: JSON.stringify({ dir: dirId }),
+      });
+      applySessionMeta(newMeta, { resetSelections: true, onFilterChange: () => schedulePreview() });
+      await refreshPreview({ fitMap: true });
+      showToast(`Завантажено ${newMeta.files.datspot?.name} (${newMeta.availableClocks.length} зрізів)`);
+    } catch (err) {
+      showToast(`Помилка: ${err.message}`, 5000);
+    }
+  }
+
+  $('btnQuickLoad').addEventListener('click', () => loadFolder('import', 'import/'));
+
+  const quickDirBox = $('quickLogDirButtons');
+  if (quickDirBox && Array.isArray(meta.availableLogDirs) && meta.availableLogDirs.length > 0) {
+    quickDirBox.style.display = 'flex';
+    quickDirBox.innerHTML = meta.availableLogDirs
+      .map(
+        (d) =>
+          `<button class="sm" data-dir-id="${d.id}" style="flex:1;justify-content:center;">${d.id === 'battalion' ? 'Батальйон' : d.id === 'import' ? 'import/' : d.label}</button>`
+      )
+      .join('');
+    quickDirBox.querySelectorAll('button').forEach((btn) => {
+      const id = btn.dataset.dirId;
+      const dir = meta.availableLogDirs.find((x) => x.id === id);
+      btn.addEventListener('click', () => loadFolder(id, `${dir?.label || id}`));
+    });
+  }
+  $('btnExportGeoJson').addEventListener('click', () => triggerExport('geojson'));
+  $('btnExportNvg').addEventListener('click', () => triggerExport('nvg'));
+
+  // Map toolbar controls
+  $('btnMapFit').addEventListener('click', () => mapInstance.fitBounds());
+  $('btnMapZoomIn').addEventListener('click', () => mapInstance.zoomBy(1));
+  $('btnMapZoomOut').addEventListener('click', () => mapInstance.zoomBy(-1));
+  $('chkMapLabels').addEventListener('change', (e) => { mapInstance.showLabels = e.target.checked; mapInstance.render(); });
+  $('chkMapArrows').addEventListener('change', (e) => { mapInstance.showArrows = e.target.checked; mapInstance.render(); });
+  $('chkMapTiles').addEventListener('change', (e) => { mapInstance.showTiles = e.target.checked; mapInstance.render(); });
+  $('chkMapTrails').addEventListener('change', (e) => {
+    mapInstance.showTrails = e.target.checked;
+    if (state.timeline) replay.renderAt(state.replayTime, { updateTable: false });
+  });
+  $('chkMapCombatFx').addEventListener('change', (e) => {
+    mapInstance.showCombatFx = e.target.checked;
+    if (state.timeline) replay.renderAt(state.replayTime, { updateTable: false });
+  });
+  $('chkMapBarriers').addEventListener('change', (e) => {
+    mapInstance.showBarriers = e.target.checked;
+    if (state.timeline) replay.renderAt(state.replayTime, { updateTable: false });
+  });
+  $('chkMapOverlays').addEventListener('change', (e) => {
+    mapInstance.showOverlays = e.target.checked;
+    mapInstance.render();
+  });
+
+  // Wire modular panels
+  bindBattleLogControls({
+    mapInstance,
+    onJumpToEvent: (ev) => {
+      if (state.isPlaying) replay.stop();
+      replay.seek(ev.t, { focusEvent: ev });
+    },
+  });
+  bindSidebarControls({
+    onFilterChange: () => schedulePreview(),
+    onInstantFrameRefresh: () => state.timeline && replay.renderAt(state.replayTime, { updateTable: true }),
+    onClockSelect: (clk) => {
+      replay.stop();
+      state.activeClock = clk;
+      replay.seek(clk);
+    },
+  });
+  bindObjectsTableControls({
+    onQuickFilterChange: () => state.timeline && replay.renderAt(state.replayTime, { updateTable: true }),
+    onExcludeChange: () => schedulePreview(),
+  });
+  bindMappingsControls({
+    onSearchOrFilter: renderMappings,
+    onMappingsImported: () => refreshPreview(),
+  });
+  bindSidcPickerControls({ onSaved: () => refreshPreview() });
+  bindUploadModal({
+    onUploaded: async (newMeta, reset) => {
+      replay.stop();
+      applySessionMeta(newMeta, { resetSelections: reset, onFilterChange: () => schedulePreview() });
+      await refreshPreview({ fitMap: reset });
+    },
+  });
+
+  await initOverlaysPanel({ mapInstance });
+
+  applySessionMeta(meta, { resetSelections: true, onFilterChange: () => schedulePreview() });
+  if (meta.loaded) await refreshPreview({ fitMap: true });
+}
+
+init().catch((err) => {
+  console.error(err);
+  showToast(`Помилка ініціалізації: ${err.message}`, 6000);
+});

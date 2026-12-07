@@ -1,0 +1,10 @@
+node_modules/
+data/
+exports/
+import/*
+!import/README.txt
+.idea/
+.vscode/
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,17 @@
+{
+  "name": "jcats2delta",
+  "version": "1.1.0",
+  "description": "JCATS v17.1 Tactical Viewer, AAR Replay & DELTA Monitor Bridge (APP-6D GeoJSON/NVG)",
+  "type": "module",
+  "main": "bin/start.js",
+  "scripts": {
+    "start": "node bin/start.js",
+    "start:lan": "node bin/start.js --host 0.0.0.0 --port 3456",
+    "test": "node test/run-tests.js"
+  },
+  "dependencies": {
+    "lucide": "^1.88.0",
+    "milstd": "^0.1.6",
+    "milsymbol": "^2.0.0"
+  }
+}
