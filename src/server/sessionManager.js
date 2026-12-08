@@ -16,7 +16,64 @@ import { parseDatevent, parseDateventFromFiles, parseDateventTimeline, parseDate
 import { getEchelonTier, synthesizeAggregatedCoords } from '../parsers/echelonHelper.js';
 import { createMappingResolver, EXACT_MAPPINGS } from '../symbology/defaultMappings.js';
 
-function discoverScenarioFiles(targetDir) {
+export function listScenariosInDir(targetDir) {
+  const groups = new Map();
+
+  for (const name of fs.readdirSync(targetDir)) {
+    if (!/\.dat$/i.test(name)) continue;
+
+    let prefix = null;
+    let kind = null;
+    const m = name.match(/^(.*)(datspot|datorg|datevent)(\d{4})\.dat$/i);
+    if (m) {
+      prefix = m[1];
+      kind = m[2].toLowerCase();
+    } else if (/^datspot_temp\.dat$/i.test(name)) {
+      prefix = '';
+      kind = 'datspot';
+    } else {
+      continue;
+    }
+
+    let mtimeMs = 0;
+    let size = 0;
+    try {
+      const st = fs.statSync(path.join(targetDir, name));
+      mtimeMs = st.mtimeMs;
+      size = st.size;
+    } catch {
+      // ignore
+    }
+
+    const key = prefix.toLowerCase();
+    let entry = groups.get(key);
+    if (!entry) {
+      entry = {
+        prefix,
+        label: prefix.replace(/[_-]+$/, '') || '(без префікса)',
+        datspotCount: 0,
+        datorgCount: 0,
+        dateventCount: 0,
+        totalBytes: 0,
+        latestMtimeMs: 0,
+      };
+      groups.set(key, entry);
+    }
+
+    if (kind === 'datspot') entry.datspotCount++;
+    else if (kind === 'datorg') entry.datorgCount++;
+    else if (kind === 'datevent') entry.dateventCount++;
+
+    entry.totalBytes += size;
+    if (mtimeMs > entry.latestMtimeMs) entry.latestMtimeMs = mtimeMs;
+  }
+
+  return [...groups.values()]
+    .filter((g) => g.datspotCount > 0 || g.dateventCount > 0)
+    .sort((a, b) => b.latestMtimeMs - a.latestMtimeMs);
+}
+
+export function discoverScenarioFiles(targetDir, { prefix = null } = {}) {
   const entries = fs
     .readdirSync(targetDir)
     .filter((f) => /\.dat$/i.test(f))
@@ -34,18 +91,33 @@ function discoverScenarioFiles(targetDir) {
     })
     .sort((a, b) => b.mtimeMs - a.mtimeMs);
 
+  const hasExplicitPrefix = prefix !== null && prefix !== undefined;
+  let activePrefix = hasExplicitPrefix ? String(prefix) : null;
+
   const numberedSpots = entries.filter((e) => /^(.*)datspot(\d{4})\.dat$/i.test(e.name));
-  let prefix = null;
   let datspotParts = [];
 
-  if (numberedSpots.length > 0) {
-    // Pick the prefix of the newest numbered datspot file and collect ALL sequential parts (0000, 0001, ...)
-    const newestMatch = numberedSpots[0].name.match(/^(.*)datspot(\d{4})\.dat$/i);
-    prefix = newestMatch[1];
+  if (hasExplicitPrefix) {
     datspotParts = numberedSpots
       .map((e) => {
         const m = e.name.match(/^(.*)datspot(\d{4})\.dat$/i);
-        return m && m[1].toLowerCase() === prefix.toLowerCase() ? { ...e, part: Number(m[2]) } : null;
+        return m && m[1].toLowerCase() === activePrefix.toLowerCase() ? { ...e, part: Number(m[2]) } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.part - b.part);
+
+    if (datspotParts.length === 0 && activePrefix === '') {
+      const temp = entries.find((e) => /datspot_temp\.dat$/i.test(e.name));
+      if (temp) datspotParts = [{ ...temp, part: 0 }];
+    }
+  } else if (numberedSpots.length > 0) {
+    // Pick the prefix of the newest numbered datspot file and collect ALL sequential parts (0000, 0001, ...)
+    const newestMatch = numberedSpots[0].name.match(/^(.*)datspot(\d{4})\.dat$/i);
+    activePrefix = newestMatch[1];
+    datspotParts = numberedSpots
+      .map((e) => {
+        const m = e.name.match(/^(.*)datspot(\d{4})\.dat$/i);
+        return m && m[1].toLowerCase() === activePrefix.toLowerCase() ? { ...e, part: Number(m[2]) } : null;
       })
       .filter(Boolean)
       .sort((a, b) => a.part - b.part);
@@ -61,9 +133,9 @@ function discoverScenarioFiles(targetDir) {
         return m ? { ...e, pfx: m[1], part: Number(m[2]) } : null;
       })
       .filter(Boolean);
-    if (prefix !== null) {
-      const exact = all.filter((x) => x.pfx.toLowerCase() === prefix.toLowerCase()).sort((a, b) => a.part - b.part);
-      if (exact.length > 0) return exact;
+    if (activePrefix !== null) {
+      const exact = all.filter((x) => x.pfx.toLowerCase() === activePrefix.toLowerCase()).sort((a, b) => a.part - b.part);
+      if (exact.length > 0 || hasExplicitPrefix) return exact;
     }
     // Fallback when no prefixed match exists (e.g. unprefixed datorg0000.dat)
     if (all.length === 0) return [];
@@ -129,6 +201,60 @@ export class SessionManager {
       }
       this.eventCache.clear();
       this.eventTimeline = null;
+    }
+  }
+
+  /**
+   * Incremental update used by LiveWatcher to avoid re-parsing entire datevent logs on every poll.
+   */
+  applyLiveUpdate({ datspot, datorg, datevent } = {}) {
+    if (datorg) {
+      this.files.datorg = {
+        name: datorg.name,
+        text: datorg.content,
+        byteSize: Buffer.byteLength(datorg.content, 'utf8'),
+      };
+      this.datorg = parseDatorg(datorg.content);
+      this.snapshotCache.clear();
+      this.allSnapshotsLoaded = false;
+    }
+
+    if (datspot) {
+      if (datspot.snapshotMap && datspot.availableClocks) {
+        this.files.datspot = {
+          name: datspot.name,
+          text: null,
+          byteSize: datspot.byteSize ?? 0,
+        };
+        this.availableClocks = datspot.availableClocks;
+        this.snapshotCache = datspot.snapshotMap;
+        this.allSnapshotsLoaded = true;
+      } else {
+        this.files.datspot = {
+          name: datspot.name,
+          text: datspot.content,
+          byteSize: datspot.byteSize ?? Buffer.byteLength(datspot.content, 'utf8'),
+        };
+        this.availableClocks = listDatspotClocks(datspot.content);
+        this.snapshotCache.clear();
+        this.allSnapshotsLoaded = false;
+      }
+    }
+
+    if (datevent) {
+      this.files.datevent = {
+        name: datevent.name,
+        paths: datevent.paths || null,
+        text: null,
+        byteSize: datevent.byteSize ?? 0,
+      };
+      this.eventCache.clear();
+      if (datevent.summaryResult) {
+        this.eventCache.set('all', datevent.summaryResult);
+      }
+      if (datevent.timelineResult !== undefined) {
+        this.eventTimeline = datevent.timelineResult;
+      }
     }
   }
 
@@ -292,7 +418,11 @@ export class SessionManager {
 
   async getSessionMeta() {
     const latestSnap = this.getSnapshot();
-    const latestEv = latestSnap ? await this.getEventData(latestSnap.clock) : null;
+    const latestEv = this.eventCache.has('all')
+      ? this.eventCache.get('all')
+      : latestSnap
+        ? await this.getEventData(latestSnap.clock)
+        : null;
 
     const sidesSummary = {};
     const platCounts = {};

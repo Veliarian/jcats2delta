@@ -353,3 +353,129 @@ export function parseAllDatspotSnapshots(text, { datorg = null, useSubmeterCoord
     };
   });
 }
+
+/**
+ * Incremental streaming processor for Live Mode datspot logs (avoids 512MB V8 string limits
+ * and bounds heap memory via progressive decimation of older snapshots).
+ */
+export function createDatspotProcessor({
+  datorg = null,
+  useSubmeterCoords = true,
+  maxSnapshots = 180,
+  recentFullCount = 40,
+} = {}) {
+  const rawByClock = new Map();
+  const snapshotMap = new Map();
+  const dirtyClocks = new Set();
+  let currentDatorg = datorg;
+  let sharedTransform = null;
+  let transformSummary = null;
+  let lastFedClock = null;
+
+  function pruneOldClocks() {
+    if (!maxSnapshots || rawByClock.size < maxSnapshots) return;
+    const keepTail = Math.min(recentFullCount, Math.floor(maxSnapshots / 2));
+
+    while (rawByClock.size >= maxSnapshots) {
+      const sorted = [...rawByClock.keys()].sort((a, b) => a - b);
+      const middleEnd = Math.max(1, sorted.length - keepTail);
+      const middle = sorted.slice(1, middleEnd);
+      if (middle.length === 0) break;
+
+      let dropped = 0;
+      for (let i = 1; i < middle.length; i += 2) {
+        const clk = middle[i];
+        rawByClock.delete(clk);
+        snapshotMap.delete(clk);
+        dirtyClocks.delete(clk);
+        dropped++;
+      }
+      if (dropped === 0) {
+        const clk = middle[0];
+        rawByClock.delete(clk);
+        snapshotMap.delete(clk);
+        dirtyClocks.delete(clk);
+      }
+    }
+  }
+
+  return {
+    feed(line) {
+      if (!line) return;
+      const row = parseRow(line);
+      if (!row) return;
+
+      if (row.clock !== lastFedClock) {
+        lastFedClock = row.clock;
+        if (!rawByClock.has(row.clock) && maxSnapshots > 0 && rawByClock.size >= maxSnapshots) {
+          pruneOldClocks();
+        }
+      }
+
+      let bucket = rawByClock.get(row.clock);
+      if (!bucket) {
+        bucket = [];
+        rawByClock.set(row.clock, bucket);
+      }
+      bucket.push(row);
+      dirtyClocks.add(row.clock);
+    },
+    setDatorg(nextDatorg) {
+      currentDatorg = nextDatorg;
+      for (const clk of rawByClock.keys()) {
+        dirtyClocks.add(clk);
+      }
+    },
+    flush() {
+      const sortedClocks = [...rawByClock.keys()].sort((a, b) => a - b);
+      if (sortedClocks.length === 0) {
+        return { availableClocks: [], snapshotMap, coordTransform: null };
+      }
+
+      const availableClocks = sortedClocks.map((clock) => ({
+        clock,
+        count: rawByClock.get(clock).length,
+      }));
+
+      const latestRows = rawByClock.get(sortedClocks[sortedClocks.length - 1]) || [];
+      const controlPoints = latestRows
+        .filter((e) => e.hasCoords)
+        .map((e) => ({ x: e.x, y: e.y, lat: e.latDms, lon: e.lonDms }));
+
+      if (
+        !sharedTransform ||
+        (sharedTransform.pointCount < 4 && controlPoints.length > sharedTransform.pointCount)
+      ) {
+        const nextTransform = fitCoordinateTransform(controlPoints);
+        if (nextTransform) {
+          sharedTransform = nextTransform;
+          transformSummary = summarizeTransform(sharedTransform);
+          for (const clk of sortedClocks) dirtyClocks.add(clk);
+        }
+      }
+
+      for (const clk of dirtyClocks) {
+        const entities = rawByClock.get(clk);
+        if (!entities) continue;
+        enrichSnapshotEntities(entities, {
+          datorg: currentDatorg,
+          coordTransform: sharedTransform,
+          useSubmeterCoords,
+        });
+        snapshotMap.set(clk, {
+          clock: clk,
+          availableClocks,
+          coordTransform: transformSummary,
+          entities,
+        });
+      }
+
+      for (const snap of snapshotMap.values()) {
+        snap.availableClocks = availableClocks;
+      }
+      dirtyClocks.clear();
+
+      return { availableClocks, snapshotMap, coordTransform: transformSummary };
+    },
+  };
+}

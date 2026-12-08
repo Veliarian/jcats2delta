@@ -28,7 +28,7 @@ export function renderBattleLogList({ onJumpToEvent } = {}) {
   }
 
   const limit = 300;
-  const slice = events.slice(0, limit);
+  const slice = events.length > limit ? events.slice(-limit) : events;
   listEl.innerHTML =
     slice
       .map((ev) => {
@@ -72,7 +72,7 @@ export function renderBattleLogList({ onJumpToEvent } = {}) {
       })
       .join('') +
     (events.length > limit
-      ? `<div class="muted" style="text-align:center;padding:8px;font-size:11px;">Показано перші ${limit} з ${events.length} подій.</div>`
+      ? `<div class="muted" style="text-align:center;padding:8px;font-size:11px;">Показано останні ${limit} з ${events.length} подій.</div>`
       : '');
 
   listEl.querySelectorAll('.bl-item').forEach((el) => {

@@ -9,7 +9,7 @@ import { state, collectOptions, getNearestSnapshotClock } from '../state.js';
 import { evaluateTimelineAt, formatSimClock, formatWallClock } from './replayEngine.js';
 import { updateBattleLogHighlight } from './battleLog.js';
 
-export function createReplayController({ mapInstance, scrubber, onSwitchTab, onRenderTable }) {
+export function createReplayController({ mapInstance, scrubber, onSwitchTab, onRenderTable, isLiveActive, onManualScrub }) {
   let rafId = null;
   let lastAnimTs = 0;
 
@@ -17,6 +17,9 @@ export function createReplayController({ mapInstance, scrubber, onSwitchTab, onR
     if (!state.timeline) return;
     const opts = collectOptions();
     const speed = Math.max(0.25, Number(state.replaySpeed) || 1);
+    const nearLiveEdge = Boolean(isLiveActive?.()) && state.timeline.maxClock - t <= 0.25;
+    const baseFireWin = Math.min(1.5, Math.max(0.04, (2.5 * speed) / 60));
+    const baseImpactWin = Math.min(3.0, Math.max(0.09, (5.5 * speed) / 60));
 
     const frame = evaluateTimelineAt(state.timeline, t, {
       fogOfWarMode: opts.fogOfWarMode,
@@ -29,8 +32,8 @@ export function createReplayController({ mapInstance, scrubber, onSwitchTab, onR
       showCombatFx: $('chkMapCombatFx').checked,
       showBarriers: $('chkMapBarriers') ? $('chkMapBarriers').checked : true,
       trailWindowMin: 3,
-      fireFxWindowMin: Math.min(1.5, Math.max(0.04, (2.5 * speed) / 60)),
-      impactFxWindowMin: Math.min(3.0, Math.max(0.09, (5.5 * speed) / 60)),
+      fireFxWindowMin: nearLiveEdge ? Math.max(baseFireWin, 0.2) : baseFireWin,
+      impactFxWindowMin: nearLiveEdge ? Math.max(baseImpactWin, 0.4) : baseImpactWin,
     });
 
     state.items = frame.items;
@@ -112,6 +115,11 @@ export function createReplayController({ mapInstance, scrubber, onSwitchTab, onR
     if (state.replayTime >= state.timeline.maxClock) {
       if (state.replayLoop) {
         state.replayTime = state.timeline.minClock;
+      } else if (isLiveActive?.()) {
+        state.replayTime = state.timeline.maxClock;
+        renderAt(state.replayTime, { updateTable: false });
+        rafId = requestAnimationFrame(onFrame);
+        return;
       } else {
         state.replayTime = state.timeline.maxClock;
         renderAt(state.replayTime, { updateTable: true });
@@ -148,6 +156,9 @@ export function createReplayController({ mapInstance, scrubber, onSwitchTab, onR
     if (!state.timeline) return;
     const clamped = Math.max(state.timeline.minClock, Math.min(state.timeline.maxClock, t));
     state.replayTime = clamped;
+    if (clamped < state.timeline.maxClock - 0.005) {
+      onManualScrub?.();
+    }
     renderAt(clamped, { updateTable: !fromScrub });
     if (!fromScrub) {
       const nearest = getNearestSnapshotClock(clamped);

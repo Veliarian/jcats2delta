@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { createServer } from '../src/server/app.js';
 
@@ -43,6 +44,7 @@ const STATIC_ROUTES = [
   '/js/ui/mappingsTable.js',
   '/js/ui/sidcPickerModal.js',
   '/js/ui/uploadModal.js',
+  '/js/ui/livePanel.js',
 ];
 
 export async function runServerTests() {
@@ -137,6 +139,42 @@ export async function runServerTests() {
 
     const ovlDel = await (await fetch(`${base}/api/overlays/${ovlId}`, { method: 'DELETE' })).json();
     assert.equal(ovlDel.overlays.length, 0);
+
+    // 5. Live Mode REST API
+    const liveStatus0 = await (await fetch(`${base}/api/live/status`)).json();
+    assert.equal(liveStatus0.active, false);
+
+    const liveBadStart = await fetch(`${base}/api/live/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ watchDir: path.join(tmpData, 'nonexistent_live_dir'), pollIntervalMs: 1000 }),
+    });
+    assert.equal(liveBadStart.status, 404);
+
+    const logsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../jcats-logs');
+    const liveScenarios = await (await fetch(`${base}/api/live/scenarios`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ watchDir: logsDir }),
+    })).json();
+    assert.ok(Array.isArray(liveScenarios.scenarios) && liveScenarios.scenarios.length >= 1);
+    const firstPrefix = liveScenarios.scenarios[0].prefix;
+
+    const liveStart = await (await fetch(`${base}/api/live/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ watchDir: logsDir, pollIntervalMs: 2000, scenarioPrefix: firstPrefix }),
+    })).json();
+    assert.equal(liveStart.active, true);
+    assert.equal(liveStart.scenarioPrefix, firstPrefix);
+    assert.equal(liveStart.latestClock, 25);
+
+    const livePoll = await (await fetch(`${base}/api/live/poll`, { method: 'POST' })).json();
+    assert.equal(livePoll.updated, false);
+    assert.equal(livePoll.status.active, true);
+
+    const liveStop = await (await fetch(`${base}/api/live/stop`, { method: 'POST' })).json();
+    assert.equal(liveStop.active, false);
 
     console.log(`✓ [server.test.js] All ${STATIC_ROUTES.length} static modules + REST API routes verified`);
   } finally {

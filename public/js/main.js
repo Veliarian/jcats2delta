@@ -18,11 +18,16 @@ import { renderMappingsTable, bindMappingsControls } from './ui/mappingsTable.js
 import { initSidcPickerData, openSidcPicker, bindSidcPickerControls } from './ui/sidcPickerModal.js';
 import { bindUploadModal } from './ui/uploadModal.js';
 import { initOverlaysPanel } from './ui/overlaysPanel.js';
+import { initLivePanel } from './ui/livePanel.js';
 
 let mapInstance = null;
 let scrubber = null;
 let replay = null;
 let previewTimer = null;
+let liveCtrl = null;
+let refreshInFlight = false;
+let pendingRefresh = null;
+let battleLogOpenedForSpot = null;
 let wasPlayingBeforeScrub = false;
 
 function schedulePreview(fitMap = false) {
@@ -58,6 +63,11 @@ function switchTab(tabName) {
 
 async function refreshPreview({ fitMap = false } = {}) {
   if (!state.meta?.loaded) return;
+  if (refreshInFlight) {
+    pendingRefresh = { fitMap: Boolean(pendingRefresh?.fitMap || fitMap) };
+    return;
+  }
+  refreshInFlight = true;
   try {
     const opts = collectOptions();
     const [prevRes, tlRes] = await Promise.all([
@@ -80,7 +90,12 @@ async function refreshPreview({ fitMap = false } = {}) {
       currentTime: state.replayTime,
     });
 
-    if (fitMap && tlRes.combatEvents.some((e) => e.kind !== 'fire')) {
+    const spotName = state.meta?.files?.datspot?.name || '';
+    if (
+      battleLogOpenedForSpot !== spotName &&
+      tlRes.combatEvents.some((e) => e.kind !== 'fire')
+    ) {
+      battleLogOpenedForSpot = spotName;
       $('battleLogDrawer').classList.remove('collapsed');
       mapInstance?.resize();
     }
@@ -96,6 +111,13 @@ async function refreshPreview({ fitMap = false } = {}) {
     replay.renderAt(state.replayTime, { fitMap, updateTable: true });
   } catch (err) {
     showToast(`Помилка оновлення: ${err.message}`);
+  } finally {
+    refreshInFlight = false;
+    if (pendingRefresh) {
+      const next = pendingRefresh;
+      pendingRefresh = null;
+      await refreshPreview(next);
+    }
   }
 }
 
@@ -157,6 +179,8 @@ async function init() {
     scrubber,
     onSwitchTab: switchTab,
     onRenderTable: renderObjects,
+    isLiveActive: () => Boolean(liveCtrl?.isActive?.()),
+    onManualScrub: () => liveCtrl?.notifyManualScrub?.(),
   });
   replay.bindControls();
 
@@ -250,6 +274,7 @@ async function init() {
     onFilterChange: () => schedulePreview(),
     onInstantFrameRefresh: () => state.timeline && replay.renderAt(state.replayTime, { updateTable: true }),
     onClockSelect: (clk) => {
+      liveCtrl?.notifyManualScrub();
       replay.stop();
       state.activeClock = clk;
       replay.seek(clk);
@@ -273,6 +298,31 @@ async function init() {
   });
 
   await initOverlaysPanel({ mapInstance });
+
+  liveCtrl = await initLivePanel({
+    onLiveUpdate: async (payload, { autoFollow }) => {
+      const hadData = Boolean(state.meta?.loaded);
+      const prevSpot = state.meta?.files?.datspot?.name || null;
+      const nextSpot = payload.meta?.files?.datspot?.name || null;
+      const isNewScenario = !hadData || Boolean(prevSpot && nextSpot && prevSpot !== nextSpot);
+      const prevMaxClock = state.timeline?.maxClock ?? null;
+      const wasAtEdge = isNewScenario || prevMaxClock === null || state.replayTime >= prevMaxClock - 0.02;
+
+      applySessionMeta(payload.meta, { resetSelections: isNewScenario, onFilterChange: () => schedulePreview() });
+      await refreshPreview({ fitMap: isNewScenario });
+
+      if (!state.isPlaying && autoFollow && wasAtEdge && payload.meta?.availableClocks?.length) {
+        const latestClk = payload.meta.availableClocks[payload.meta.availableClocks.length - 1].clock;
+        replay.seek(latestClk);
+      }
+    },
+    onJumpLatest: () => {
+      const clocks = state.meta?.availableClocks || [];
+      if (clocks.length) {
+        replay.seek(clocks[clocks.length - 1].clock);
+      }
+    },
+  });
 
   applySessionMeta(meta, { resetSelections: true, onFilterChange: () => schedulePreview() });
   if (meta.loaded) await refreshPreview({ fitMap: true });

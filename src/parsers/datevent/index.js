@@ -79,7 +79,7 @@ function parseEventHeader(line) {
   };
 }
 
-function createSummaryProcessor(maxClock = null) {
+export function createSummaryProcessor(maxClock = null) {
   const aqAcc = createAqSummaryAccumulator();
   const dmgAcc = createDamageSummaryAccumulator();
   let totalLines = 0;
@@ -132,7 +132,7 @@ function createSummaryProcessor(maxClock = null) {
   };
 }
 
-function createTimelineProcessor(coordTransform = null) {
+export function createTimelineProcessor(coordTransform = null) {
   const project = (x, y) => {
     if (!Number.isFinite(x) || !Number.isFinite(y) || !coordTransform?.project) return null;
     return coordTransform.project(x, y);

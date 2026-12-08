@@ -19,6 +19,8 @@ import { handleExportRoutes } from './routes/exportRoutes.js';
 import { handleMappingRoutes } from './routes/mappingRoutes.js';
 import { handleProfileRoutes } from './routes/profileRoutes.js';
 import { handleOverlayRoutes } from './routes/overlayRoutes.js';
+import { handleLiveRoutes } from './routes/liveRoutes.js';
+import { LiveWatcher } from '../live/liveWatcher.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,6 +33,7 @@ const ROUTE_HANDLERS = [
   handleMappingRoutes,
   handleProfileRoutes,
   handleOverlayRoutes,
+  handleLiveRoutes,
 ];
 
 export function createServer({
@@ -49,9 +52,10 @@ export function createServer({
   const overlayStore = new OverlayStore(dataDir, [importDir, defaultOverlaysDir]);
   const session = new SessionManager({ store, importDir, defaultLogsDir });
   const milstdCatalog = loadMilstdCatalog(milstdJsonDir);
-  const ctx = { store, overlayStore, session, milstdCatalog };
+  const liveWatcher = new LiveWatcher({ session, store });
+  const ctx = { store, overlayStore, session, milstdCatalog, liveWatcher };
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
       const pathname = url.pathname;
@@ -88,4 +92,10 @@ export function createServer({
       sendJson(res, status, { error: err.message || 'Internal server error' });
     }
   });
+
+  server.on('close', () => {
+    liveWatcher.close();
+  });
+
+  return server;
 }

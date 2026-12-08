@@ -24,6 +24,7 @@
       </div>
       <div class="topbar-divider"></div>
       <div class="topbar-meta">
+        <span id="liveStatusPill" class="pill live" style="display:none"><span class="live-dot"></span><span id="liveStatusText">LIVE</span></span>
         <span id="clockPill" class="pill">Немає даних</span>
         <span id="precisionPill" class="pill" style="display:none"></span>
         <span id="eventPill" class="pill" style="display:none"></span>
@@ -75,6 +76,45 @@
             <label class="lbl" for="simStartInput">Час старту розіграшу (для Delta)</label>
             <input type="datetime-local" id="simStartInput" />
           </div>
+        </div>
+      </details>
+
+      <details class="acc-section" open>
+        <summary class="acc-summary">
+          <i data-lucide="radio" class="ic acc-icon"></i>
+          <span>Live-режим (SMB / папка)</span>
+        </summary>
+        <div class="acc-body">
+          <label class="lbl" for="liveWatchDirInput">Шлях до папки логів JCATS</label>
+          <div class="live-row" style="margin-top:0;">
+            <input type="text" id="liveWatchDirInput" placeholder="\\192.168.1.10\jcats_logs або Z:\" style="flex:1;min-width:0;" />
+            <button id="btnLiveScan" class="sm icon-btn" title="Знайти сценарії у папці">
+              <i data-lucide="folder-search" class="ic-sm"></i>
+            </button>
+          </div>
+          <label class="lbl" for="liveScenarioSelect" style="margin-top:6px;">Сценарій</label>
+          <select id="liveScenarioSelect" style="width:100%;">
+            <option value="__auto__">Авто (найновіший)</option>
+          </select>
+          <div class="live-row">
+            <select id="livePollSelect" title="Інтервал опитування">
+              <option value="1000">1 с</option>
+              <option value="2000" selected>2 с</option>
+              <option value="5000">5 с</option>
+              <option value="10000">10 с</option>
+            </select>
+            <button id="btnLiveToggle" class="primary sm" style="flex:1;justify-content:center;">
+              <i data-lucide="play" class="ic-sm"></i><span>Старт Live</span>
+            </button>
+            <button id="btnLivePollNow" class="sm icon-btn" title="Опитати зараз">
+              <i data-lucide="refresh-cw" class="ic-sm"></i>
+            </button>
+          </div>
+          <label class="live-check">
+            <input type="checkbox" id="chkLiveAutoFollow" checked />
+            <span>Авто-слідкування за часом</span>
+          </label>
+          <div id="liveMetaText" class="live-meta-text">Вимкнено</div>
         </div>
       </details>
 
