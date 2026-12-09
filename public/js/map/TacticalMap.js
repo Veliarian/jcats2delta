@@ -26,13 +26,13 @@ export class TacticalMap {
     this.hudClockText = '';
     this.selectedId = null;
 
-    this.showLabels = false;
+    this.showLabels = true;
     this.showArrows = true;
     this.showTrails = true;
     this.showCombatFx = true;
     this.showBarriers = true;
     this.showOverlays = true;
-    this.showTiles = false;
+    this.showTiles = true;
 
     this.centerX = lonToWorldX(27.3);
     this.centerY = latToWorldY(49.45);
