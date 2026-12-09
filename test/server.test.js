@@ -45,6 +45,7 @@ const STATIC_ROUTES = [
   '/js/ui/sidcPickerModal.js',
   '/js/ui/uploadModal.js',
   '/js/ui/livePanel.js',
+  '/js/ui/clientsModal.js',
 ];
 
 export async function runServerTests() {
@@ -202,6 +203,52 @@ export async function runServerTests() {
 
       const fpDel = await (await fetch(`${base}/api/fplan`, { method: 'DELETE' })).json();
       assert.equal(fpDel.files.fplan, null);
+    }
+
+    // 7. Remote clients REST API (open mode + PIN-protected mode)
+    const clientsList0 = await (await fetch(`${base}/api/clients`)).json();
+    assert.deepEqual(clientsList0.clients, []);
+    assert.equal(clientsList0.pinRequired, false);
+
+    const statePost = await fetch(`${base}/api/clients/state`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'nonexistent', state: { clock: 1 } }),
+    });
+    assert.equal(statePost.status, 200);
+    assert.equal((await statePost.json()).ok, true);
+
+    const openCmdRes = await fetch(`${base}/api/clients/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetId: 'all', command: 'pause', payload: {} }),
+    });
+    assert.equal(openCmdRes.status, 200);
+    assert.equal((await openCmdRes.json()).delivered, 0);
+
+    const pinServer = createServer({ dataDir: tmpData, importDir: tmpImport, adminPin: '4321' });
+    await new Promise((resolve) => pinServer.listen(0, '127.0.0.1', resolve));
+    try {
+      const pinBase = `http://127.0.0.1:${pinServer.address().port}`;
+      const pinList = await (await fetch(`${pinBase}/api/clients`)).json();
+      assert.equal(pinList.pinRequired, true);
+
+      const badPinRes = await fetch(`${pinBase}/api/clients/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetId: 'all', command: 'play', pin: '0000' }),
+      });
+      assert.equal(badPinRes.status, 403);
+
+      const goodPinRes = await fetch(`${pinBase}/api/clients/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetId: 'all', command: 'play', pin: '4321' }),
+      });
+      assert.equal(goodPinRes.status, 200);
+      assert.equal((await goodPinRes.json()).delivered, 0);
+    } finally {
+      pinServer.close();
     }
 
     console.log(`✓ [server.test.js] All ${STATIC_ROUTES.length} static modules + REST API routes verified`);

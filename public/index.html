@@ -41,6 +41,11 @@
         <i data-lucide="upload" class="ic"></i>
         <span>Завантажити</span>
       </button>
+      <button id="btnOpenClients" title="Керування підключеними екранами та синхронізація">
+        <i data-lucide="monitor" class="ic"></i>
+        <span>Екрани</span>
+        <span id="clientsCountBadge" class="pill" style="padding:1px 6px;font-size:10px;">1</span>
+      </button>
       <div class="topbar-divider"></div>
       <button id="btnExportGeoJson" class="primary" disabled>
         <i data-lucide="download" class="ic"></i>
@@ -758,6 +763,70 @@
           <i data-lucide="save" class="ic-sm"></i>
           <span>Зберегти</span>
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: REMOTE CLIENTS / SCREEN CONTROL -->
+  <div id="clientsModal" class="modal-backdrop">
+    <div class="modal" style="width:min(620px,95vw);">
+      <div class="modal-header">
+        <h2>
+          <i data-lucide="monitor" class="ic"></i>
+          <span>Екрани та синхронізація</span>
+        </h2>
+        <button class="ghost icon-btn" data-close-modal="clientsModal" title="Закрити">
+          <i data-lucide="x" class="ic"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label class="lbl" for="myScreenNameInput">Назва цього екрана</label>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input type="text" id="myScreenNameInput" placeholder="Назва цього екрана (напр. Оператор 1)" style="flex:1;" />
+            <button id="btnSaveScreenName" class="sm">
+              <i data-lucide="save" class="ic-sm"></i>
+              <span>Зберегти</span>
+            </button>
+          </div>
+        </div>
+
+        <label class="check-row" style="margin-bottom:8px;">
+          <input type="checkbox" id="chkFollowLeader" />
+          <span>Слідкувати за оператором (авто-синхронізація)</span>
+        </label>
+
+        <div id="adminPinWrap" class="field" style="display:none;">
+          <label class="lbl" for="adminPinInput">PIN адміністратора (для керування іншими екранами)</label>
+          <input type="password" id="adminPinInput" placeholder="PIN адміністратора" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:5px 8px;font-size:12px;" />
+        </div>
+
+        <div class="info-box" style="margin-top:10px;">
+          <label class="check-row" style="margin-bottom:8px;">
+            <input type="checkbox" id="chkSyncCamera" />
+            <span>Передавати позицію/зум карти</span>
+          </label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button id="btnPushViewAll" class="primary sm">
+              <i data-lucide="send" class="ic-sm"></i>
+              <span>Передати мій вигляд усім</span>
+            </button>
+            <button id="btnPushViewFollowers" class="sm">
+              <i data-lucide="users" class="ic-sm"></i>
+              <span>Лише підписникам</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field" style="margin-top:12px;">
+          <label class="lbl">Підключені екрани</label>
+          <div id="clientsList">
+            <div class="muted" style="font-size:12px;text-align:center;padding:12px;">Очікування підключення...</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button data-close-modal="clientsModal">Закрити</button>
       </div>
     </div>
   </div>

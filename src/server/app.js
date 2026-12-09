@@ -20,7 +20,9 @@ import { handleMappingRoutes } from './routes/mappingRoutes.js';
 import { handleProfileRoutes } from './routes/profileRoutes.js';
 import { handleOverlayRoutes } from './routes/overlayRoutes.js';
 import { handleLiveRoutes } from './routes/liveRoutes.js';
+import { handleClientRoutes } from './routes/clientRoutes.js';
 import { LiveWatcher } from '../live/liveWatcher.js';
+import { ClientHub } from './clientHub.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,6 +36,7 @@ const ROUTE_HANDLERS = [
   handleProfileRoutes,
   handleOverlayRoutes,
   handleLiveRoutes,
+  handleClientRoutes,
 ];
 
 export function createServer({
@@ -42,6 +45,7 @@ export function createServer({
   importDir = path.join(PROJECT_ROOT, 'import'),
   defaultLogsDir = path.resolve(PROJECT_ROOT, '..', 'jcats-logs'),
   defaultOverlaysDir = path.resolve(PROJECT_ROOT, '..', 'jcats-overlays'),
+  adminPin = process.env.JCATS_ADMIN_PIN || '',
 } = {}) {
   const milsymbolPath = path.join(PROJECT_ROOT, 'node_modules', 'milsymbol', 'dist', 'milsymbol.js');
   const lucidePath = path.join(PROJECT_ROOT, 'node_modules', 'lucide', 'dist', 'umd', 'lucide.min.js');
@@ -53,7 +57,8 @@ export function createServer({
   const session = new SessionManager({ store, importDir, defaultLogsDir });
   const milstdCatalog = loadMilstdCatalog(milstdJsonDir);
   const liveWatcher = new LiveWatcher({ session, store });
-  const ctx = { store, overlayStore, session, milstdCatalog, liveWatcher };
+  const clientHub = new ClientHub({ adminPin });
+  const ctx = { store, overlayStore, session, milstdCatalog, liveWatcher, clientHub };
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -95,6 +100,7 @@ export function createServer({
 
   server.on('close', () => {
     liveWatcher.close();
+    clientHub.close();
   });
 
   return server;

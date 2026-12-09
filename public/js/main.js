@@ -19,12 +19,14 @@ import { initSidcPickerData, openSidcPicker, bindSidcPickerControls } from './ui
 import { bindUploadModal } from './ui/uploadModal.js';
 import { initOverlaysPanel } from './ui/overlaysPanel.js';
 import { initLivePanel } from './ui/livePanel.js';
+import { initClientsController } from './ui/clientsModal.js';
 
 let mapInstance = null;
 let scrubber = null;
 let replay = null;
 let previewTimer = null;
 let liveCtrl = null;
+let clientsCtrl = null;
 let refreshInFlight = false;
 let pendingRefresh = null;
 let battleLogOpenedForSpot = null;
@@ -109,6 +111,11 @@ async function refreshPreview({ fitMap = false } = {}) {
       },
     });
     replay.renderAt(state.replayTime, { fitMap, updateTable: true });
+    clientsCtrl?.reportState({
+      scenario: state.meta?.files?.datspot?.name || '',
+      clock: state.replayTime,
+      isPlaying: state.isPlaying,
+    });
   } catch (err) {
     showToast(`Помилка оновлення: ${err.message}`);
   } finally {
@@ -360,6 +367,145 @@ async function init() {
       if (clocks.length) {
         replay.seek(clocks[clocks.length - 1].clock);
       }
+    },
+  });
+
+  clientsCtrl = initClientsController({
+    getViewSnapshot: ({ includeCamera } = {}) => {
+      const fowRadio = document.querySelector('input[name="fowMode"]:checked');
+      return {
+        selectedSides: [...state.selectedSides],
+        selectedForces: [...state.selectedForces],
+        selectedPlatClasses: [...state.selectedPlatClasses],
+        aggEchelonMode: state.aggEchelonMode,
+        aggAllowedEchelons: [...state.aggAllowedEchelons],
+        aggOnlyMode: state.aggOnlyMode,
+        fowMode: fowRadio ? fowRadio.value : 'ground_truth',
+        friendlyObserverSides: [...state.friendlyObserverSides],
+        includeAggregated: Boolean($('chkIncludeAggregated')?.checked),
+        synthesizeDisaggregated830: $('chkSynthAgg830') ? $('chkSynthAgg830').checked : true,
+        hideMounted: Boolean($('chkHideMounted')?.checked),
+        includeDismounts: Boolean($('chkIncludeDismounts')?.checked),
+        includeDestroyed: Boolean($('chkIncludeDestroyed')?.checked),
+        onlyMoving: Boolean($('chkOnlyMoving')?.checked),
+        stripIdSuffix: Boolean($('chkStripIdSuffix')?.checked),
+        lastSpottedCoords: Boolean($('chkLastSpottedCoords')?.checked),
+        replayTime: state.replayTime,
+        isPlaying: state.isPlaying,
+        mapToggles: {
+          labels: Boolean($('chkMapLabels')?.checked),
+          arrows: Boolean($('chkMapArrows')?.checked),
+          tiles: Boolean($('chkMapTiles')?.checked),
+          trails: Boolean($('chkMapTrails')?.checked),
+          combatFx: Boolean($('chkMapCombatFx')?.checked),
+          barriers: Boolean($('chkMapBarriers')?.checked),
+          overlays: Boolean($('chkMapOverlays')?.checked),
+        },
+        camera:
+          includeCamera && mapInstance
+            ? { centerX: mapInstance.centerX, centerY: mapInstance.centerY, zoom: mapInstance.zoom }
+            : null,
+      };
+    },
+    applyViewSnapshot: async (snap) => {
+      if (!snap || typeof snap !== 'object') return;
+      if (Array.isArray(snap.selectedSides)) state.selectedSides = new Set(snap.selectedSides.map(Number));
+      if (Array.isArray(snap.selectedForces)) state.selectedForces = new Set(snap.selectedForces);
+      if (Array.isArray(snap.selectedPlatClasses)) state.selectedPlatClasses = new Set(snap.selectedPlatClasses.map(Number));
+      if (typeof snap.aggEchelonMode === 'string') {
+        state.aggEchelonMode = snap.aggEchelonMode;
+        if ($('selAggEchelonMode')) $('selAggEchelonMode').value = snap.aggEchelonMode;
+      }
+      if (Array.isArray(snap.aggAllowedEchelons)) state.aggAllowedEchelons = new Set(snap.aggAllowedEchelons);
+      if (typeof snap.aggOnlyMode === 'boolean') {
+        state.aggOnlyMode = snap.aggOnlyMode;
+        if ($('btnAggOnlyMode')) $('btnAggOnlyMode').classList.toggle('primary', snap.aggOnlyMode);
+      }
+      if (Array.isArray(snap.friendlyObserverSides)) {
+        state.friendlyObserverSides = new Set(snap.friendlyObserverSides.map(Number));
+      }
+
+      if (typeof snap.fowMode === 'string') {
+        const radio = document.querySelector(`input[name="fowMode"][value="${CSS.escape(snap.fowMode)}"]`);
+        if (radio) radio.checked = true;
+        if ($('fowOptionsWrap')) $('fowOptionsWrap').style.display = snap.fowMode === 'ground_truth' ? 'none' : '';
+      }
+
+      const checkboxBindings = [
+        ['includeAggregated', 'chkIncludeAggregated'],
+        ['synthesizeDisaggregated830', 'chkSynthAgg830'],
+        ['hideMounted', 'chkHideMounted'],
+        ['includeDismounts', 'chkIncludeDismounts'],
+        ['includeDestroyed', 'chkIncludeDestroyed'],
+        ['onlyMoving', 'chkOnlyMoving'],
+        ['stripIdSuffix', 'chkStripIdSuffix'],
+        ['lastSpottedCoords', 'chkLastSpottedCoords'],
+      ];
+      for (const [key, domId] of checkboxBindings) {
+        if (typeof snap[key] === 'boolean' && $(domId)) {
+          $(domId).checked = snap[key];
+        }
+      }
+      if ($('aggEchelonPanel') && typeof snap.includeAggregated === 'boolean') {
+        $('aggEchelonPanel').style.display = snap.includeAggregated ? '' : 'none';
+      }
+
+      if (snap.mapToggles && typeof snap.mapToggles === 'object') {
+        const mapToggleBindings = [
+          ['labels', 'chkMapLabels', 'showLabels'],
+          ['arrows', 'chkMapArrows', 'showArrows'],
+          ['tiles', 'chkMapTiles', 'showTiles'],
+          ['trails', 'chkMapTrails', 'showTrails'],
+          ['combatFx', 'chkMapCombatFx', 'showCombatFx'],
+          ['barriers', 'chkMapBarriers', 'showBarriers'],
+          ['overlays', 'chkMapOverlays', 'showOverlays'],
+        ];
+        for (const [key, domId, prop] of mapToggleBindings) {
+          if (typeof snap.mapToggles[key] === 'boolean') {
+            if ($(domId)) $(domId).checked = snap.mapToggles[key];
+            if (mapInstance) mapInstance[prop] = snap.mapToggles[key];
+          }
+        }
+      }
+
+      if (state.meta) {
+        applySessionMeta(state.meta, { resetSelections: false, onFilterChange: () => schedulePreview() });
+        await refreshPreview({ fitMap: false });
+      }
+
+      if (Number.isFinite(snap.replayTime)) {
+        replay.seek(snap.replayTime);
+      }
+      if (typeof snap.isPlaying === 'boolean') {
+        if (snap.isPlaying && !state.isPlaying) replay.start();
+        else if (!snap.isPlaying && state.isPlaying) replay.stop();
+      }
+      if (snap.camera && mapInstance) {
+        if (Number.isFinite(snap.camera.centerX)) mapInstance.centerX = snap.camera.centerX;
+        if (Number.isFinite(snap.camera.centerY)) mapInstance.centerY = snap.camera.centerY;
+        if (Number.isFinite(snap.camera.zoom)) mapInstance.zoom = snap.camera.zoom;
+        mapInstance.render();
+      }
+      clientsCtrl?.reportState({
+        scenario: state.meta?.files?.datspot?.name || '',
+        clock: state.replayTime,
+        isPlaying: state.isPlaying,
+      });
+    },
+    onPlaybackCommand: (cmd) => {
+      if (!cmd || typeof cmd !== 'object') return;
+      if (cmd.action === 'play') {
+        if (!state.isPlaying) replay.start();
+      } else if (cmd.action === 'pause') {
+        if (state.isPlaying) replay.stop();
+      } else if (cmd.action === 'seek' && Number.isFinite(cmd.time)) {
+        replay.seek(cmd.time);
+      }
+      clientsCtrl?.reportState({
+        scenario: state.meta?.files?.datspot?.name || '',
+        clock: state.replayTime,
+        isPlaying: state.isPlaying,
+      });
     },
   });
 

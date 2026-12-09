@@ -9,6 +9,7 @@ import { runOverlayAndBattalionTests } from './overlays.test.js';
 import { runHardeningTests } from './hardening.test.js';
 import { runBorderTests } from './border.test.js';
 import { runLiveTests } from './live.test.js';
+import { runClientHubTests } from './clients.test.js';
 import { runServerTests } from './server.test.js';
 
 async function main() {
@@ -20,6 +21,7 @@ async function main() {
   await runHardeningTests();
   runBorderTests();
   await runLiveTests();
+  runClientHubTests();
   await runServerTests();
   console.log('\nALL TEST SUITES PASSED!');
 }
