@@ -24,12 +24,13 @@ export async function handleExportRoutes(req, res, pathname, { session, store })
   }
 
   const ev = await session.getEventData(snap.clock);
-  const resolveMapping = createMappingResolver(store.getCustomMappings());
+  const resolveMapping = createMappingResolver(store.getCustomMappings(), { exerciseType: store.getExerciseType() });
   const { items, stats } = runPipeline({
     snapshot: snap,
     eventData: ev,
     resolveMapping,
     options: body.options || {},
+    fplan: session.fplan,
   });
 
   const uuids = store.resolveUuids(

@@ -24,6 +24,24 @@ export function sendJson(res, status, data) {
   res.end(body);
 }
 
+export function readRawBody(req, maxBytes = 64 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
 export function readRequestBody(req, maxBytes = 250 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];

@@ -272,6 +272,45 @@ async function init() {
   });
   bindSidebarControls({
     onFilterChange: () => schedulePreview(),
+    onExerciseTypeChange: async (exerciseType) => {
+      try {
+        await apiJson('/api/config', { method: 'PUT', body: JSON.stringify({ exerciseType }) });
+        const fresh = await apiJson('/api/state');
+        applySessionMeta(fresh, { resetSelections: false, onFilterChange: () => schedulePreview() });
+        await refreshPreview();
+        showToast(`Тип розіграшу: ${exerciseType === 'army' ? 'Збройні сили' : exerciseType === 'border' ? 'ДПСУ' : 'Авто'}`);
+      } catch (err) {
+        showToast(`Помилка: ${err.message}`, 5000);
+      }
+    },
+    onFplanUpload: async (file) => {
+      try {
+        showToast(`Завантажую ${file.name}...`);
+        const res = await fetch('/api/upload-fplan', {
+          method: 'POST',
+          headers: { 'X-Filename': encodeURIComponent(file.name) },
+          body: file,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        applySessionMeta(data, { resetSelections: false, onFilterChange: () => schedulePreview() });
+        await refreshPreview();
+        const fp = data.files?.fplan;
+        showToast(`Файл сил ${fp?.name || file.name}: ${fp?.linkedCount || 0} зв'язків`);
+      } catch (err) {
+        showToast(`Помилка .fplan: ${err.message}`, 5000);
+      }
+    },
+    onFplanClear: async () => {
+      try {
+        const data = await apiJson('/api/fplan', { method: 'DELETE' });
+        applySessionMeta(data, { resetSelections: false, onFilterChange: () => schedulePreview() });
+        await refreshPreview();
+        showToast('Файл сил .fplan прибрано');
+      } catch (err) {
+        showToast(`Помилка: ${err.message}`, 5000);
+      }
+    },
     onInstantFrameRefresh: () => state.timeline && replay.renderAt(state.replayTime, { updateTable: true }),
     onClockSelect: (clk) => {
       liveCtrl?.notifyManualScrub();

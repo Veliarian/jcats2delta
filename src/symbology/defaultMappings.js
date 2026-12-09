@@ -7,6 +7,8 @@
  * are injected per-entity at transform time via applyDynamicSidc().
  */
 
+import { classifyBorderUnit } from './exerciseProfile.js';
+
 // Exact mappings keyed by "PLATCLASS|UNITTYPE|SYMBOL" or fallback by "PLATCLASS|UNITTYPE"
 export const EXACT_MAPPINGS = {
   // ===== PLATCLASS 310: Wheeled Vehicles, BTRs, Towed / Truck-Mounted Systems =====
@@ -201,11 +203,12 @@ function heuristicMatch(entity) {
 
   if (p === 830) {
     // Detect echelon (prefer unitType over symbol path)
-    const echSrc = /\b(BN|BAT|BATTALION|PRYKZ|CO|COY|BTRY|BTR|COMPANY|PL|PLT|PLATOON|SEC|SQD|SQUAD|SECTION)\b/.test(uTxt)
+    const echSrc = /\b(BDE|BRG|BRIGADE|BN|BAT|BATTALION|PRYKZ|CO|COY|BTRY|BTR|COMPANY|PL|PLT|PLATOON|SEC|SQD|SQUAD|SECTION)\b/.test(uTxt)
       ? uTxt
       : txt;
     let ech = '00';
-    if (/\b(BN|BAT|BATTALION|PRYKZ)\b/.test(echSrc)) ech = '16';
+    if (/\b(BDE|BRG|BRIGADE)\b/.test(echSrc)) ech = '18';
+    else if (/\b(BN|BAT|BATTALION|PRYKZ)\b/.test(echSrc)) ech = '16';
     else if (/\b(CO|COY|BTRY|BTR|COMPANY)\b/.test(echSrc)) ech = '15';
     else if (/\b(PL|PLT|PLATOON)\b/.test(echSrc)) ech = '14';
     else if (/\b(SEC|SQD|SQUAD|SECTION)\b/.test(echSrc)) ech = '12';
@@ -307,7 +310,7 @@ function heuristicMatch(entity) {
 /**
  * Create a mapping resolver combining custom user overrides -> exact DELTA table -> heuristics.
  */
-export function createMappingResolver(customMappings = {}) {
+export function createMappingResolver(customMappings = {}, { exerciseType = 'auto' } = {}) {
   return function resolveMapping(entity) {
     const fullKey = entity.mappingKey; // "PLATCLASS|UNITTYPE|SYMBOL"
     const shortKey = `${entity.platClass}|${entity.unitType}`;
@@ -333,6 +336,10 @@ export function createMappingResolver(customMappings = {}) {
     }
     if (EXACT_MAPPINGS[shortKey]) {
       return { ...EXACT_MAPPINGS[shortKey], platformType: '', source: 'default' };
+    }
+    const border = classifyBorderUnit(entity, exerciseType);
+    if (border) {
+      return { sidc: border.sidc, label: border.label, platformType: '', source: 'default' };
     }
     return { ...heuristicMatch(entity), platformType: '' };
   };

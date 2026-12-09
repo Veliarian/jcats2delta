@@ -17,12 +17,13 @@ export async function handlePreviewRoutes(req, res, pathname, { session, store }
     }
 
     const ev = await session.getEventData(snap.clock);
-    const resolveMapping = createMappingResolver(store.getCustomMappings());
+    const resolveMapping = createMappingResolver(store.getCustomMappings(), { exerciseType: store.getExerciseType() });
     const result = runPipeline({
       snapshot: snap,
       eventData: ev,
       resolveMapping,
       options: body.options || {},
+      fplan: session.fplan,
     });
 
     sendJson(res, 200, {
@@ -44,12 +45,13 @@ export async function handlePreviewRoutes(req, res, pathname, { session, store }
 
     const snapshots = session.getAllSnapshots();
     const eventTimeline = await session.getEventTimeline();
-    const resolveMapping = createMappingResolver(store.getCustomMappings());
+    const resolveMapping = createMappingResolver(store.getCustomMappings(), { exerciseType: store.getExerciseType() });
     const bundle = buildReplayTimeline({
       snapshots,
       eventTimeline,
       resolveMapping,
       options: body.options || {},
+      fplan: session.fplan,
     });
 
     sendJson(res, 200, bundle);

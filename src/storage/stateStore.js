@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { normalizeExerciseType } from '../symbology/exerciseProfile.js';
 
 export class StateStore {
   constructor(dataDir) {
@@ -108,6 +109,10 @@ export class StateStore {
 
   getCustomMappings() {
     return { ...this.customMappings };
+  }
+
+  getExerciseType() {
+    return normalizeExerciseType(this.config.exerciseType);
   }
 
   setMapping(mappingKey, entry) {

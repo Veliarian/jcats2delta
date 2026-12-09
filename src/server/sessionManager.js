@@ -6,15 +6,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { parseDatorg } from '../parsers/datorg.js';
+import { parseFplan } from '../parsers/fplan.js';
 import {
   parseDatspot,
   parseAllDatspotSnapshots,
+  createDatspotProcessor,
   listDatspotClocks,
   PLATCLASS_LABELS,
 } from '../parsers/datspot.js';
 import { parseDatevent, parseDateventFromFiles, parseDateventTimeline, parseDateventTimelineFromFiles } from '../parsers/datevent/index.js';
 import { getEchelonTier, synthesizeAggregatedCoords } from '../parsers/echelonHelper.js';
 import { createMappingResolver, EXACT_MAPPINGS } from '../symbology/defaultMappings.js';
+import { forEachAppendedLine } from '../utils/lineStream.js';
+
+const STREAM_LOAD_THRESHOLD_BYTES = 128 * 1024 * 1024;
+const STREAM_LOAD_MAX_SNAPSHOTS = 300;
 
 export function listScenariosInDir(targetDir) {
   const groups = new Map();
@@ -146,7 +152,24 @@ export function discoverScenarioFiles(targetDir, { prefix = null } = {}) {
   const datorgParts = matchWithPrefix(/^(.*)datorg(\d{4})\.dat$/i);
   const dateventParts = matchWithPrefix(/^(.*)datevent(\d{4})\.dat$/i);
 
-  return { datspotParts, datorgParts, dateventParts };
+  const fplanFiles = fs
+    .readdirSync(targetDir)
+    .filter((f) => /\.fplan$/i.test(f))
+    .map((name) => {
+      let mtimeMs = 0;
+      let size = 0;
+      try {
+        const st = fs.statSync(path.join(targetDir, name));
+        mtimeMs = st.mtimeMs;
+        size = st.size;
+      } catch {
+        // ignore
+      }
+      return { name, mtimeMs, size };
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  return { datspotParts, datorgParts, dateventParts, fplanFile: fplanFiles[0] || null };
 }
 
 export class SessionManager {
@@ -154,16 +177,21 @@ export class SessionManager {
     this.store = store;
     this.importDir = importDir;
     this.defaultLogsDir = defaultLogsDir;
-    this.files = { datspot: null, datorg: null, datevent: null };
+    this.files = { datspot: null, datorg: null, datevent: null, fplan: null };
     this.datorg = null;
+    this.fplan = null;
     this.availableClocks = [];
     this.snapshotCache = new Map();
     this.allSnapshotsLoaded = false;
     this.eventCache = new Map();
     this.eventTimeline = null;
+    this.loadedSource = null;
+    this.streamLoadThresholdBytes = STREAM_LOAD_THRESHOLD_BYTES;
+    this.streamLoadMaxSnapshots = STREAM_LOAD_MAX_SNAPSHOTS;
   }
 
   loadFiles({ datspot, datorg, datevent }) {
+    this.loadedSource = null;
     if (datspot !== undefined) {
       this.files.datspot = datspot
         ? { name: datspot.name, text: datspot.content, byteSize: Buffer.byteLength(datspot.content, 'utf8') }
@@ -204,10 +232,28 @@ export class SessionManager {
     }
   }
 
+  loadFplan({ name, buffer }) {
+    const parsed = parseFplan(buffer);
+    this.files.fplan = {
+      name,
+      byteSize: buffer.length,
+      unitCount: parsed.unitCount,
+      linkedCount: parsed.linkedCount,
+    };
+    this.fplan = parsed;
+    return this.files.fplan;
+  }
+
+  clearFplan() {
+    this.files.fplan = null;
+    this.fplan = null;
+  }
+
   /**
    * Incremental update used by LiveWatcher to avoid re-parsing entire datevent logs on every poll.
    */
   applyLiveUpdate({ datspot, datorg, datevent } = {}) {
+    this.loadedSource = null;
     if (datorg) {
       this.files.datorg = {
         name: datorg.name,
@@ -278,7 +324,7 @@ export class SessionManager {
     return dirs;
   }
 
-  loadFromDefaultDir(dirId = 'default') {
+  loadFromDefaultDir(dirId = 'default', { force = false } = {}) {
     const dirs = this.listAvailableLogDirs();
     const chosen = dirs.find((d) => d.id === dirId) || (dirId === 'import' && this.importDir ? { id: 'import', label: 'import/', path: this.importDir } : dirs[0]);
     const targetDir = chosen ? chosen.path : this.defaultLogsDir;
@@ -286,7 +332,7 @@ export class SessionManager {
     if (!fs.existsSync(targetDir)) {
       throw Object.assign(new Error(`Папку ${path.basename(targetDir)} не знайдено`), { statusCode: 404 });
     }
-    const { datspotParts, datorgParts, dateventParts } = discoverScenarioFiles(targetDir);
+    const { datspotParts, datorgParts, dateventParts, fplanFile } = discoverScenarioFiles(targetDir);
 
     if (datspotParts.length === 0) {
       const hint =
@@ -300,11 +346,21 @@ export class SessionManager {
       datspotParts.length > 1
         ? `${datspotParts[0].name} (+${datspotParts.length - 1})`
         : datspotParts[0].name;
-    const spotContent = datspotParts
-      .map((p) => fs.readFileSync(path.join(targetDir, p.name), 'utf8'))
-      .join('\n');
+    const spotBytes = datspotParts.reduce((s, p) => s + p.size, 0);
+
+    if (
+      !force &&
+      this.loadedSource &&
+      this.loadedSource.dirId === dirId &&
+      this.loadedSource.spotName === spotName &&
+      this.loadedSource.spotBytes === spotBytes &&
+      this.files.datspot
+    ) {
+      return;
+    }
 
     const orgFile = datorgParts[0] || null;
+    const orgContent = orgFile ? fs.readFileSync(path.join(targetDir, orgFile.name), 'utf8') : null;
     const evPaths = dateventParts.map((p) => path.join(targetDir, p.name));
     const evByteSize = dateventParts.reduce((s, p) => s + p.size, 0);
     const evName =
@@ -312,13 +368,91 @@ export class SessionManager {
         ? `${dateventParts[0].name} (+${dateventParts.length - 1})`
         : dateventParts[0]?.name || '';
 
+    const datorgPayload = orgFile ? { name: orgFile.name, content: orgContent } : null;
+    const dateventPayload = evPaths.length > 0 ? { name: evName, paths: evPaths, byteSize: evByteSize } : null;
+
+    if (spotBytes > this.streamLoadThresholdBytes) {
+      // Release previous snapshot memory before streaming another huge scenario
+      this.snapshotCache.clear();
+      this.files.datspot = null;
+      this.eventTimeline = null;
+
+      // Huge datspot (hundreds of MB / GB): never build one giant string (V8 limit ~512MB).
+      // Pass 1 collects clock values + rows per clock; pass 2 streams only an adaptive subset of clocks.
+      const spotPaths = datspotParts.map((p) => path.join(targetDir, p.name));
+      const allClocks = new Set();
+      let firstClock = null;
+      let firstClockCount = 0;
+      for (const sp of spotPaths) {
+        forEachAppendedLine(sp, 0, (line) => {
+          const comma = line.indexOf(',');
+          if (comma <= 0) return;
+          const clk = Number(line.slice(0, comma));
+          if (Number.isNaN(clk)) return;
+          allClocks.add(clk);
+          if (firstClock === null) firstClock = clk;
+          if (clk === firstClock) firstClockCount++;
+        });
+      }
+      const sorted = [...allClocks].sort((a, b) => a - b);
+      const selected = new Set();
+      const maxSnaps = Math.min(
+        this.streamLoadMaxSnapshots,
+        Math.max(12, Math.floor(450_000 / Math.max(1, firstClockCount)))
+      );
+      if (sorted.length <= maxSnaps) {
+        sorted.forEach((c) => selected.add(c));
+      } else {
+        for (let i = 0; i < maxSnaps; i++) {
+          selected.add(sorted[Math.round((i * (sorted.length - 1)) / (maxSnaps - 1))]);
+        }
+      }
+
+      const proc = createDatspotProcessor({
+        datorg: orgContent ? parseDatorg(orgContent) : null,
+        maxSnapshots: 0,
+        maxTotalRows: 0,
+        clockFilter: selected,
+      });
+      for (const sp of spotPaths) forEachAppendedLine(sp, 0, proc.feed);
+      const flushed = proc.flush();
+
+      this.loadFiles({ datorg: datorgPayload, datevent: dateventPayload });
+      this.applyLiveUpdate({
+        datspot: {
+          name: spotName,
+          byteSize: spotBytes,
+          availableClocks: flushed.availableClocks,
+          snapshotMap: flushed.snapshotMap,
+        },
+      });
+      this.eventTimeline = null;
+      if (fplanFile) {
+        this.loadFplan({
+          name: fplanFile.name,
+          buffer: fs.readFileSync(path.join(targetDir, fplanFile.name)),
+        });
+      }
+      this.loadedSource = { dirId, spotName, spotBytes };
+      return;
+    }
+
+    const spotContent = datspotParts
+      .map((p) => fs.readFileSync(path.join(targetDir, p.name), 'utf8'))
+      .join('\n');
+
     this.loadFiles({
       datspot: { name: spotName, content: spotContent },
-      datorg: orgFile
-        ? { name: orgFile.name, content: fs.readFileSync(path.join(targetDir, orgFile.name), 'utf8') }
-        : null,
-      datevent: evPaths.length > 0 ? { name: evName, paths: evPaths, byteSize: evByteSize } : null,
+      datorg: datorgPayload,
+      datevent: dateventPayload,
     });
+    if (fplanFile) {
+      this.loadFplan({
+        name: fplanFile.name,
+        buffer: fs.readFileSync(path.join(targetDir, fplanFile.name)),
+      });
+    }
+    this.loadedSource = { dirId, spotName, spotBytes };
   }
 
   getSnapshot(targetClock = null) {
@@ -331,6 +465,16 @@ export class SessionManager {
         ? Number(targetClock)
         : latest;
     if (clk === null) return null;
+
+    if (!this.snapshotCache.has(clk) && !this.files.datspot.text) {
+      // Streamed/decimated datspot (no raw text kept): snap to the nearest retained clock.
+      let best = null;
+      for (const c of this.availableClocks) {
+        if (best === null || Math.abs(c.clock - clk) < Math.abs(best - clk)) best = c.clock;
+      }
+      if (best === null) return null;
+      return this.snapshotCache.get(best) || null;
+    }
 
     if (!this.snapshotCache.has(clk)) {
       const parsed = parseDatspot(this.files.datspot.text, {
@@ -384,7 +528,7 @@ export class SessionManager {
   buildUniqueTypesTable(snapshot) {
     if (!snapshot) return [];
     const customMap = this.store.getCustomMappings();
-    const resolve = createMappingResolver(customMap);
+    const resolve = createMappingResolver(customMap, { exerciseType: this.store.getExerciseType() });
     const map = new Map();
 
     for (const e of snapshot.entities) {
@@ -429,8 +573,10 @@ export class SessionManager {
     const aggEchelonCounts = { '16': 0, '15': 0, '14': 0, '12': 0, '00': 0 };
 
     if (latestSnap) {
-      const resolve = createMappingResolver(this.store.getCustomMappings());
-      const synthCoords = synthesizeAggregatedCoords(latestSnap.entities, resolve);
+      const resolve = createMappingResolver(this.store.getCustomMappings(), {
+        exerciseType: this.store.getExerciseType(),
+      });
+      const synthCoords = synthesizeAggregatedCoords(latestSnap.entities, resolve, { fplan: this.fplan });
 
       for (const e of latestSnap.entities) {
         platCounts[e.platClass] = (platCounts[e.platClass] || 0) + 1;
@@ -472,6 +618,7 @@ export class SessionManager {
         datspot: this.files.datspot ? { name: this.files.datspot.name, byteSize: this.files.datspot.byteSize } : null,
         datorg: this.files.datorg ? { name: this.files.datorg.name, byteSize: this.files.datorg.byteSize } : null,
         datevent: this.files.datevent ? { name: this.files.datevent.name, byteSize: this.files.datevent.byteSize } : null,
+        fplan: this.files.fplan ? { ...this.files.fplan } : null,
       },
       availableClocks: this.availableClocks,
       activeClock: latestSnap?.clock ?? null,

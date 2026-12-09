@@ -262,6 +262,17 @@ export function applySessionMeta(meta, { resetSelections = false, onFilterChange
   }
 
   $('timelineBar').classList.toggle('visible', loaded);
+  if ($('selExerciseType')) $('selExerciseType').value = meta.config?.exerciseType || 'auto';
+  if ($('fplanStatusText')) {
+    const fp = meta.files?.fplan;
+    if (fp) {
+      $('fplanStatusText').textContent = `${fp.name} (${fp.linkedCount} зв'язків / ${fp.unitCount} підрозд.)`;
+      if ($('btnClearFplan')) $('btnClearFplan').style.display = '';
+    } else {
+      $('fplanStatusText').textContent = 'Не завантажено (евристика)';
+      if ($('btnClearFplan')) $('btnClearFplan').style.display = 'none';
+    }
+  }
   const canReplay = clocks.length > 1;
   ['btnTlStart', 'btnTlPrev', 'btnTlPlay', 'btnTlNext', 'btnTlEnd', 'selReplaySpeed', 'btnTlLoop'].forEach((id) => {
     $(id).disabled = !canReplay;
@@ -300,8 +311,16 @@ export function applySessionMeta(meta, { resetSelections = false, onFilterChange
   renderObserverSides(meta, onFilterChange);
 }
 
-export function bindSidebarControls({ onFilterChange, onInstantFrameRefresh, onClockSelect }) {
+export function bindSidebarControls({ onFilterChange, onInstantFrameRefresh, onClockSelect, onExerciseTypeChange, onFplanUpload, onFplanClear }) {
   $('clockSelect').addEventListener('change', () => onClockSelect?.(Number($('clockSelect').value)));
+  $('selExerciseType')?.addEventListener('change', () => onExerciseTypeChange?.($('selExerciseType').value));
+  $('btnLoadFplan')?.addEventListener('click', () => $('fplanFileInput')?.click());
+  $('fplanFileInput')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (file) onFplanUpload?.(file);
+    e.target.value = '';
+  });
+  $('btnClearFplan')?.addEventListener('click', () => onFplanClear?.());
 
   document.querySelectorAll('input[name="fowMode"]').forEach((r) => {
     r.addEventListener('change', () => {

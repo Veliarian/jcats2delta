@@ -141,6 +141,19 @@ export async function runServerTests() {
     assert.equal(ovlDel.overlays.length, 0);
 
     // 5. Live Mode REST API
+    const cfgRes = await (await fetch(`${base}/api/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ exerciseType: 'border' }),
+    })).json();
+    assert.equal(cfgRes.exerciseType, 'border');
+    const stateAfter = await (await fetch(`${base}/api/state`)).json();
+    assert.equal(stateAfter.config.exerciseType, 'border');
+    await fetch(`${base}/api/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ exerciseType: 'auto' }),
+    });
     const liveStatus0 = await (await fetch(`${base}/api/live/status`)).json();
     assert.equal(liveStatus0.active, false);
 
@@ -175,6 +188,21 @@ export async function runServerTests() {
 
     const liveStop = await (await fetch(`${base}/api/live/stop`, { method: 'POST' })).json();
     assert.equal(liveStop.active, false);
+
+    // 6. Optional .fplan upload & clear
+    const realFplanPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../scenario/DPSU_16-20.11.2026.fplan');
+    if (fs.existsSync(realFplanPath)) {
+      const fpBuf = fs.readFileSync(realFplanPath);
+      const fpUp = await (await fetch(`${base}/api/upload-fplan`, {
+        method: 'POST',
+        headers: { 'X-Filename': encodeURIComponent('DPSU_16-20.11.2026.fplan') },
+        body: fpBuf,
+      })).json();
+      assert.equal(fpUp.files.fplan.unitCount, 1010);
+
+      const fpDel = await (await fetch(`${base}/api/fplan`, { method: 'DELETE' })).json();
+      assert.equal(fpDel.files.fplan, null);
+    }
 
     console.log(`✓ [server.test.js] All ${STATIC_ROUTES.length} static modules + REST API routes verified`);
   } finally {

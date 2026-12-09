@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parseDatorg } from '../src/parsers/datorg.js';
-import { parseDatspot, parseAllDatspotSnapshots } from '../src/parsers/datspot.js';
+import { parseDatspot, parseAllDatspotSnapshots, createDatspotProcessor } from '../src/parsers/datspot.js';
 import {
   parseDatevent,
   parseDateventFromFiles,
@@ -115,6 +115,48 @@ export async function runHardeningTests() {
     assert.equal(session.files.datorg.name, 'scenB_datorg0000.dat', 'Must match scenB prefix, not older scenA');
     assert.equal(session.availableClocks.length, 2, 'Must stitch 0000 and 0001 parts seamlessly');
     assert.deepEqual(session.availableClocks.map((c) => c.clock), [0, 1]);
+
+    // 4b. Huge-datspot streaming load path (forced via threshold): no giant string, decimated clocks,
+    //     nearest-clock snapshot lookup, and identical entities for retained clocks.
+    const many = [];
+    for (let c = 0; c < 20; c++) {
+      many.push(`${c},1,1,1001,U1,BTR-80A,310,1,0,0,70.0,35.0,0.3,N491500,E0272000,0,,0,0,,100,1,1,VEHICLES\\BTR`);
+    }
+    fs.writeFileSync(path.join(tmpDir, 'scenC_datorg0000.dat'), ' 1UKRAINE      1CO1          1TF1         blue        N\n');
+    fs.writeFileSync(path.join(tmpDir, 'scenC_datspot0000.dat'), many.join('\n') + '\n');
+    const future = new Date(Date.now() + 10000);
+    fs.utimesSync(path.join(tmpDir, 'scenC_datspot0000.dat'), future, future);
+
+    const streamed = new SessionManager({ store: new StateStore(tmpData), importDir: tmpDir, defaultLogsDir: tmpDir });
+    streamed.streamLoadThresholdBytes = 1;
+    streamed.streamLoadMaxSnapshots = 5;
+    streamed.loadFromDefaultDir('import');
+    assert.equal(streamed.files.datspot.name, 'scenC_datspot0000.dat');
+    assert.equal(streamed.files.datspot.text, null, 'Streamed load must not keep raw text');
+    const kept = streamed.availableClocks.map((c) => c.clock);
+    assert.equal(kept.length, 5);
+    assert.equal(kept[0], 0);
+    assert.equal(kept[kept.length - 1], 19);
+    assert.equal(streamed.getSnapshot().clock, 19);
+    const near = streamed.getSnapshot(10);
+    assert.ok(near && kept.includes(near.clock), 'Missing clock must snap to nearest retained snapshot');
+    assert.equal(near.entities.length, 1);
+    assert.equal(streamed.getAllSnapshots().length, 5);
+
+    // 4c. Calling loadFromDefaultDir twice on the same directory reuses cached snapshots
+    const prevCacheRef = streamed.snapshotCache;
+    streamed.loadFromDefaultDir('import');
+    assert.equal(streamed.snapshotCache, prevCacheRef, 'Second loadFromDefaultDir on same folder must reuse snapshotCache');
+
+    // 4d. createDatspotProcessor adaptive maxTotalRows cap
+    const proc = createDatspotProcessor({ maxSnapshots: 180, recentFullCount: 4, maxTotalRows: 120 });
+    for (let c = 0; c < 30; c++) {
+      for (let u = 1; u <= 10; u++) {
+        proc.feed(`${c},1,1,${1000 + u},U${u},BTR-80A,310,1,0,0,70.0,35.0,0.3,N491500,E0272000,0,,0,0,,100,1,1,VEHICLES\\BTR`);
+      }
+    }
+    const capped = proc.flush();
+    assert.ok(capped.availableClocks.length <= 12, `Expected <= 12 snapshots for 10 rows/clock with maxTotalRows=120, got ${capped.availableClocks.length}`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
     fs.rmSync(tmpData, { recursive: true, force: true });

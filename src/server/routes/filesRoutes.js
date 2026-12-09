@@ -2,7 +2,7 @@
  * Routes for session status and loading/uploading JCATS log files.
  */
 
-import { sendJson, readJsonBody } from '../httpUtils.js';
+import { sendJson, readJsonBody, readRawBody } from '../httpUtils.js';
 
 export async function handleFilesRoutes(req, res, pathname, { session }) {
   if (req.method === 'GET' && pathname === '/api/state') {
@@ -34,6 +34,30 @@ export async function handleFilesRoutes(req, res, pathname, { session }) {
       datorg: body.datorg !== undefined ? body.datorg : undefined,
       datevent: body.datevent !== undefined ? body.datevent : undefined,
     });
+    sendJson(res, 200, await session.getSessionMeta());
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/upload-fplan') {
+    const rawName = req.headers['x-filename'] ? String(req.headers['x-filename']) : 'scenario.fplan';
+    let filename = rawName;
+    try {
+      filename = decodeURIComponent(rawName);
+    } catch {
+      // keep raw
+    }
+    const buffer = await readRawBody(req);
+    if (!buffer || buffer.length === 0) {
+      sendJson(res, 400, { error: 'Порожній файл .fplan' });
+      return true;
+    }
+    session.loadFplan({ name: filename, buffer });
+    sendJson(res, 200, await session.getSessionMeta());
+    return true;
+  }
+
+  if (req.method === 'DELETE' && pathname === '/api/fplan') {
+    session.clearFplan();
     sendJson(res, 200, await session.getSessionMeta());
     return true;
   }

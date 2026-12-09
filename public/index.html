@@ -76,6 +76,27 @@
             <label class="lbl" for="simStartInput">Час старту розіграшу (для Delta)</label>
             <input type="datetime-local" id="simStartInput" />
           </div>
+          <div class="field">
+            <label class="lbl" for="selExerciseType">Тип розіграшу</label>
+            <select id="selExerciseType" title="Впливає на символи агрегованих підрозділів (ДПСУ / поліція / ЗС)">
+              <option value="auto">Авто (за підрозділами)</option>
+              <option value="army">Збройні сили</option>
+              <option value="border">ДПСУ (прикордонний)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="lbl">Ієрархія сил (.fplan, опційно)</label>
+            <input type="file" id="fplanFileInput" accept=".fplan" style="display:none" />
+            <div style="display:flex;gap:5px;align-items:center;">
+              <button id="btnLoadFplan" class="sm" style="flex:1;justify-content:center;" title="Підвантажити файл сил JCATS (.fplan) для точного підпорядкування підрозділів">
+                <i data-lucide="git-fork" class="ic-sm"></i><span>Файл сил (.fplan)</span>
+              </button>
+              <button id="btnClearFplan" class="sm icon-btn danger" style="display:none" title="Прибрати .fplan">
+                <i data-lucide="x" class="ic-sm"></i>
+              </button>
+            </div>
+            <div id="fplanStatusText" class="muted" style="font-size:11px;margin-top:4px;">Не завантажено (евристика)</div>
+          </div>
         </div>
       </details>
 

@@ -7,6 +7,7 @@ import { runReplayTests } from './replay.test.js';
 import { runExporterTests } from './exporters.test.js';
 import { runOverlayAndBattalionTests } from './overlays.test.js';
 import { runHardeningTests } from './hardening.test.js';
+import { runBorderTests } from './border.test.js';
 import { runLiveTests } from './live.test.js';
 import { runServerTests } from './server.test.js';
 
@@ -17,6 +18,7 @@ async function main() {
   await runExporterTests();
   await runOverlayAndBattalionTests();
   await runHardeningTests();
+  runBorderTests();
   await runLiveTests();
   await runServerTests();
   console.log('\nALL TEST SUITES PASSED!');

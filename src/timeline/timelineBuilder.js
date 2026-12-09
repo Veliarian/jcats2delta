@@ -12,7 +12,12 @@
 import { resolveEntityIdentity, inferFriendlyObserverSides } from '../pipeline/filterAndTransform.js';
 import { applyDynamicSidc } from '../symbology/sidcHelper.js';
 import { ACQ_LEVEL_LABELS } from '../parsers/datevent/index.js';
-import { getEchelonTier, matchesEchelonFilter, synthesizeAggregatedCoords } from '../parsers/echelonHelper.js';
+import {
+  getEchelonTier,
+  matchesEchelonFilter,
+  synthesizeAggregatedCoords,
+  inferHigherFormations,
+} from '../parsers/echelonHelper.js';
 
 /**
  * Collapse raw AQ/BR/BUC event stream for one target into compact visibility state transitions
@@ -100,6 +105,7 @@ export function buildReplayTimeline({
   eventTimeline = null, // from parseDateventTimeline
   resolveMapping,
   options = {},
+  fplan = null,
 }) {
   if (!snapshots || snapshots.length === 0) {
     return { clocks: [], minClock: 0, maxClock: 0, entities: [], combatEvents: [] };
@@ -154,11 +160,13 @@ export function buildReplayTimeline({
     return r;
   };
 
+  const inferredHigher = inferHigherFormations(snapshots[K - 1]?.entities || [], getResolved, { fplan });
+
   for (let k = 0; k < K; k++) {
     const snap = snapshots[k];
     const synthCoords =
       includeAggregated && synthesizeDisaggregated830
-        ? synthesizeAggregatedCoords(snap.entities, getResolved)
+        ? synthesizeAggregatedCoords(snap.entities, getResolved, { fplan })
         : null;
 
     for (const e of snap.entities) {
@@ -239,7 +247,9 @@ export function buildReplayTimeline({
     let moved = false;
     let killedInSpotClock = null;
 
-    for (let k = 0; k < K; k++) {
+    const inferredHigher = inferHigherFormations(snapshots[K - 1]?.entities || [], getResolved);
+
+  for (let k = 0; k < K; k++) {
       const f = frames[k];
       if (!f) {
         if (firstValid) isDynamic = true;
@@ -309,7 +319,7 @@ export function buildReplayTimeline({
       forceName: e.forceName,
       identity: m.identity,
       baseSidc,
-      higherFormation: e.higherFormation || '',
+      higherFormation: inferredHigher.get(unitId) || e.higherFormation || '',
       isAggregated: e.isAggregated,
       echelonTier: e.isAggregated ? getEchelonTier(baseSidc) : null,
       moved,

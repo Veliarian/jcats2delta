@@ -4,7 +4,12 @@
 
 import { applyDynamicSidc, isValidSidc20 } from '../symbology/sidcHelper.js';
 import { evaluateEntityIntel } from '../parsers/datevent/index.js';
-import { getEchelonTier, matchesEchelonFilter, synthesizeAggregatedCoords } from '../parsers/echelonHelper.js';
+import {
+  getEchelonTier,
+  matchesEchelonFilter,
+  synthesizeAggregatedCoords,
+  inferHigherFormations,
+} from '../parsers/echelonHelper.js';
 
 /**
  * Format Date as Delta-compatible yyyy-MM-ddThh:mm:ss (local or UTC ISO without fractional ms).
@@ -109,6 +114,7 @@ export function runPipeline({
   eventData = null,
   resolveMapping,
   options = {},
+  fplan = null,
 }) {
   const {
     sides = null, // null = all
@@ -149,8 +155,9 @@ export function runPipeline({
       : inferFriendlyObserverSides(snapshot.entities, identityOverrides);
   const synthCoords =
     includeAggregated && synthesizeDisaggregated830
-      ? synthesizeAggregatedCoords(snapshot.entities, resolveMapping)
+      ? synthesizeAggregatedCoords(snapshot.entities, resolveMapping, { fplan })
       : null;
+  const inferredHigher = inferHigherFormations(snapshot.entities, resolveMapping, { fplan });
 
   const items = [];
   const stats = {
@@ -316,7 +323,7 @@ export function runPipeline({
         : (entity.platClass === 700 && entity.elevM ? `H:${entity.elevM}m`.slice(0, 20) : '');
 
     const staffComments = (entity.forceName && !entity.forceName.startsWith('.') ? entity.forceName : '').slice(0, 20);
-    const higherFormation = (entity.higherFormation || '').slice(0, 21);
+    const higherFormation = (inferredHigher.get(entity.unitId) || entity.higherFormation || '').slice(0, 60);
 
     const item = {
       entityKey: `${entity.sideId}:${entity.unitId}`,

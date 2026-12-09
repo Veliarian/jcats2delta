@@ -71,12 +71,35 @@ export function drawUnits(map) {
 
     if (map.showLabels) {
       ctx.save();
+      const rawSub = item.higherFormation || '';
+      const showSub =
+        rawSub &&
+        rawSub.toLowerCase() !== (item.name || '').toLowerCase() &&
+        (item.isAggregated || rawSub !== item.forceName);
+      const sub = showSub ? (rawSub.length > 28 ? `${rawSub.slice(0, 27)}…` : rawSub) : '';
+
       ctx.font = '10.5px Segoe UI, sans-serif';
-      ctx.fillStyle = 'rgba(12,17,23,0.82)';
-      const tw = ctx.measureText(item.name).width;
-      ctx.fillRect(p.x - tw / 2 - 3, p.y + 13, tw + 6, 14);
+      const w1 = ctx.measureText(item.name).width;
+      let w2 = 0;
+      if (sub) {
+        ctx.font = '9.5px Segoe UI, sans-serif';
+        w2 = ctx.measureText(sub).width;
+      }
+
+      const boxW = Math.max(w1, w2) + 8;
+      const boxH = sub ? 25 : 14;
+      ctx.fillStyle = 'rgba(12,17,23,0.84)';
+      ctx.fillRect(p.x - boxW / 2, p.y + 13, boxW, boxH);
+
+      ctx.font = '10.5px Segoe UI, sans-serif';
       ctx.fillStyle = '#e6edf5';
-      ctx.fillText(item.name, p.x - tw / 2, p.y + 23);
+      ctx.fillText(item.name, p.x - w1 / 2, p.y + 23);
+
+      if (sub) {
+        ctx.font = '9.5px Segoe UI, sans-serif';
+        ctx.fillStyle = '#93c5fd';
+        ctx.fillText(sub, p.x - w2 / 2, p.y + 34);
+      }
       ctx.restore();
     }
   }

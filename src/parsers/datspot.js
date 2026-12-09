@@ -363,6 +363,8 @@ export function createDatspotProcessor({
   useSubmeterCoords = true,
   maxSnapshots = 180,
   recentFullCount = 40,
+  maxTotalRows = 450_000,
+  clockFilter = null,
 } = {}) {
   const rawByClock = new Map();
   const snapshotMap = new Map();
@@ -372,11 +374,21 @@ export function createDatspotProcessor({
   let transformSummary = null;
   let lastFedClock = null;
 
-  function pruneOldClocks() {
-    if (!maxSnapshots || rawByClock.size < maxSnapshots) return;
-    const keepTail = Math.min(recentFullCount, Math.floor(maxSnapshots / 2));
+  function getEffectiveMaxSnapshots() {
+    if (!maxSnapshots) return 0;
+    if (!maxTotalRows || rawByClock.size === 0) return maxSnapshots;
+    const firstBucket = rawByClock.values().next().value;
+    const perClock = firstBucket ? firstBucket.length : 0;
+    if (perClock <= 0) return maxSnapshots;
+    return Math.min(maxSnapshots, Math.max(12, Math.floor(maxTotalRows / perClock)));
+  }
 
-    while (rawByClock.size >= maxSnapshots) {
+  function pruneOldClocks() {
+    const cap = getEffectiveMaxSnapshots();
+    if (!cap || rawByClock.size < cap) return;
+    const keepTail = Math.min(recentFullCount, Math.floor(cap / 2));
+
+    while (rawByClock.size >= cap) {
       const sorted = [...rawByClock.keys()].sort((a, b) => a - b);
       const middleEnd = Math.max(1, sorted.length - keepTail);
       const middle = sorted.slice(1, middleEnd);
@@ -402,12 +414,17 @@ export function createDatspotProcessor({
   return {
     feed(line) {
       if (!line) return;
+      if (clockFilter) {
+        const comma = line.indexOf(',');
+        if (comma <= 0 || !clockFilter.has(Number(line.slice(0, comma)))) return;
+      }
       const row = parseRow(line);
       if (!row) return;
 
       if (row.clock !== lastFedClock) {
         lastFedClock = row.clock;
-        if (!rawByClock.has(row.clock) && maxSnapshots > 0 && rawByClock.size >= maxSnapshots) {
+        const cap = getEffectiveMaxSnapshots();
+        if (!rawByClock.has(row.clock) && cap > 0 && rawByClock.size >= cap) {
           pruneOldClocks();
         }
       }
