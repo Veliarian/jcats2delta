@@ -12,11 +12,12 @@ import { drawUnits } from './layers/unitsLayer.js';
 import { drawCombatEffects } from './layers/combatFxLayer.js';
 
 export class TacticalMap {
-  constructor(canvas, { onSelect, onHoverCoords } = {}) {
+  constructor(canvas, { onSelect, onHoverCoords, onCameraChange } = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.onSelect = onSelect || (() => {});
     this.onHoverCoords = onHoverCoords || (() => {});
+    this.onCameraChange = onCameraChange || (() => {});
 
     this.items = [];
     this.trails = [];
@@ -63,6 +64,7 @@ export class TacticalMap {
         this.centerX += before.wx - after.wx;
         this.centerY += before.wy - after.wy;
         this.render();
+        this._emitCameraChange();
       },
       { passive: false }
     );
@@ -93,6 +95,9 @@ export class TacticalMap {
     });
 
     window.addEventListener('mouseup', () => {
+      if (this.dragging && this.dragMoved) {
+        this._emitCameraChange();
+      }
       this.dragging = false;
     });
 
@@ -180,11 +185,17 @@ export class TacticalMap {
     const zy = Math.log2(((this.height || 500) * 0.8) / (TILE_SIZE * spanY));
     this.zoom = Math.max(4, Math.min(16, Math.min(zx, zy)));
     this.render();
+    this._emitCameraChange();
   }
 
   zoomBy(delta) {
     this.zoom = Math.max(3, Math.min(18, this.zoom + delta));
     this.render();
+    this._emitCameraChange();
+  }
+
+  _emitCameraChange() {
+    this.onCameraChange({ centerX: this.centerX, centerY: this.centerY, zoom: this.zoom });
   }
 
   worldToScreen(wx, wy) {

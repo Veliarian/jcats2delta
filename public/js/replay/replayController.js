@@ -9,7 +9,7 @@ import { state, collectOptions, getNearestSnapshotClock } from '../state.js';
 import { evaluateTimelineAt, formatSimClock, formatWallClock } from './replayEngine.js';
 import { updateBattleLogHighlight } from './battleLog.js';
 
-export function createReplayController({ mapInstance, scrubber, onSwitchTab, onRenderTable, isLiveActive, onManualScrub }) {
+export function createReplayController({ mapInstance, scrubber, onSwitchTab, onRenderTable, isLiveActive, onManualScrub, onPlaybackStateChange }) {
   let rafId = null;
   let lastAnimTs = 0;
 
@@ -96,6 +96,7 @@ export function createReplayController({ mapInstance, scrubber, onSwitchTab, onR
     }
     setPlayButtonIcon('play');
     syncClockAfterStop();
+    onPlaybackStateChange?.({ action: 'pause', time: state.replayTime, speed: state.replaySpeed });
   }
 
   function pauseWithoutSync() {
@@ -145,6 +146,7 @@ export function createReplayController({ mapInstance, scrubber, onSwitchTab, onR
     setPlayButtonIcon('pause');
     if (state.activeTab !== 'map') onSwitchTab?.('map');
     rafId = requestAnimationFrame(onFrame);
+    onPlaybackStateChange?.({ action: 'play', time: state.replayTime, speed: state.replaySpeed });
   }
 
   function toggle() {
@@ -172,6 +174,9 @@ export function createReplayController({ mapInstance, scrubber, onSwitchTab, onR
         mapInstance.focusPoint(lat, lon, 14.5);
       }
     }
+    if (!fromScrub) {
+      onPlaybackStateChange?.({ action: 'seek', time: clamped, speed: state.replaySpeed });
+    }
   }
 
   function bindControls() {
@@ -198,6 +203,7 @@ export function createReplayController({ mapInstance, scrubber, onSwitchTab, onR
     });
     $('selReplaySpeed').addEventListener('change', () => {
       state.replaySpeed = Number($('selReplaySpeed').value) || 1;
+      onPlaybackStateChange?.({ action: 'speed', time: state.replayTime, speed: state.replaySpeed });
     });
     $('btnTlLoop').addEventListener('click', () => {
       state.replayLoop = !state.replayLoop;

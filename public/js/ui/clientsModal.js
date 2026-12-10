@@ -24,11 +24,16 @@ function getOrCreateClientId() {
   return id;
 }
 
-export function initClientsController({ getViewSnapshot, applyViewSnapshot, onPlaybackCommand } = {}) {
+export function initClientsController({ getViewSnapshot, applyViewSnapshot, onPlaybackCommand, onCameraCommand } = {}) {
   const clientId = getOrCreateClientId();
   let screenName = localStorage.getItem(STORAGE_SCREEN_NAME) || 'Екран';
   let lastSummary = {};
   let es = null;
+  let presenterMode = false;
+  let applyingRemote = false;
+  let viewTimer = null;
+  let camTimer = null;
+  let pbTimer = null;
 
   const btnOpen = $('btnOpenClients');
   const modal = $('clientsModal');
@@ -36,6 +41,7 @@ export function initClientsController({ getViewSnapshot, applyViewSnapshot, onPl
   const nameInput = $('myScreenNameInput');
   const btnSaveName = $('btnSaveScreenName');
   const chkFollowLeader = $('chkFollowLeader');
+  const chkPresenter = $('chkPresenterMode');
   const adminPinWrap = $('adminPinWrap');
   const adminPinInput = $('adminPinInput');
   const chkSyncCamera = $('chkSyncCamera');
@@ -206,11 +212,18 @@ export function initClientsController({ getViewSnapshot, applyViewSnapshot, onPl
         const data = JSON.parse(ev.data);
         const cmdName = data.command || data.type;
         const payload = data.payload;
-        if (cmdName === 'apply_view') {
-          await applyViewSnapshot?.(payload);
-          showToast('Вигляд синхронізовано оператором');
-        } else if (cmdName === 'playback') {
-          onPlaybackCommand?.(payload);
+        applyingRemote = true;
+        try {
+          if (cmdName === 'apply_view') {
+            await applyViewSnapshot?.(payload);
+            showToast('Вигляд синхронізовано оператором');
+          } else if (cmdName === 'playback') {
+            onPlaybackCommand?.(payload);
+          } else if (cmdName === 'camera') {
+            onCameraCommand?.(payload);
+          }
+        } finally {
+          applyingRemote = false;
         }
       } catch (err) {
         console.error('Client command error:', err);
@@ -240,7 +253,28 @@ export function initClientsController({ getViewSnapshot, applyViewSnapshot, onPl
   });
 
   chkFollowLeader?.addEventListener('change', () => {
+    if (chkFollowLeader.checked && presenterMode) {
+      if (chkPresenter) chkPresenter.checked = false;
+      presenterMode = false;
+      btnOpen?.classList.remove('primary');
+    }
     reportState(lastSummary);
+  });
+
+  chkPresenter?.addEventListener('change', () => {
+    if (chkPresenter.checked) {
+      presenterMode = true;
+      if (chkFollowLeader?.checked) {
+        chkFollowLeader.checked = false;
+        reportState(lastSummary);
+      }
+      btnOpen?.classList.add('primary');
+      showToast('Режим ведучого увімкнено');
+    } else {
+      presenterMode = false;
+      btnOpen?.classList.remove('primary');
+      showToast('Режим ведучого вимкнено');
+    }
   });
 
   adminPinInput?.addEventListener('input', () => {
@@ -265,7 +299,36 @@ export function initClientsController({ getViewSnapshot, applyViewSnapshot, onPl
 
   return {
     reportState,
+    isPresenter: () => presenterMode,
+    notifyViewChange() {
+      if (!presenterMode || applyingRemote) return;
+      clearTimeout(viewTimer);
+      viewTimer = setTimeout(() => {
+        if (!presenterMode || applyingRemote) return;
+        const snap = getViewSnapshot?.({ includeCamera: Boolean(chkSyncCamera?.checked) });
+        if (snap) sendCommand('followers', 'apply_view', snap);
+      }, 200);
+    },
+    notifyCameraChange(camera) {
+      if (!presenterMode || applyingRemote || !chkSyncCamera?.checked) return;
+      clearTimeout(camTimer);
+      camTimer = setTimeout(() => {
+        if (!presenterMode || applyingRemote || !chkSyncCamera?.checked) return;
+        sendCommand('followers', 'camera', camera);
+      }, 250);
+    },
+    notifyPlaybackChange(pb) {
+      if (!presenterMode || applyingRemote) return;
+      clearTimeout(pbTimer);
+      pbTimer = setTimeout(() => {
+        if (!presenterMode || applyingRemote) return;
+        sendCommand('followers', 'playback', pb);
+      }, 100);
+    },
     close() {
+      clearTimeout(viewTimer);
+      clearTimeout(camTimer);
+      clearTimeout(pbTimer);
       if (es) {
         es.close();
         es = null;

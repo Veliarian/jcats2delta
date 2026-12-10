@@ -116,6 +116,7 @@ async function refreshPreview({ fitMap = false } = {}) {
       clock: state.replayTime,
       isPlaying: state.isPlaying,
     });
+    clientsCtrl?.notifyViewChange();
   } catch (err) {
     showToast(`Помилка оновлення: ${err.message}`);
   } finally {
@@ -167,6 +168,7 @@ async function init() {
     onHoverCoords: (lat, lon) => {
       $('mapCoords').textContent = `Lat: ${lat.toFixed(5)}°N , Lon: ${lon.toFixed(5)}°E`;
     },
+    onCameraChange: (cam) => clientsCtrl?.notifyCameraChange(cam),
   });
 
   scrubber = new TimelineScrubber($('timelineCanvas'), $('timelineTooltip'), {
@@ -188,6 +190,7 @@ async function init() {
     onRenderTable: renderObjects,
     isLiveActive: () => Boolean(liveCtrl?.isActive?.()),
     onManualScrub: () => liveCtrl?.notifyManualScrub?.(),
+    onPlaybackStateChange: (pb) => clientsCtrl?.notifyPlaybackChange(pb),
   });
   replay.bindControls();
 
@@ -249,24 +252,28 @@ async function init() {
   $('btnMapFit').addEventListener('click', () => mapInstance.fitBounds());
   $('btnMapZoomIn').addEventListener('click', () => mapInstance.zoomBy(1));
   $('btnMapZoomOut').addEventListener('click', () => mapInstance.zoomBy(-1));
-  $('chkMapLabels').addEventListener('change', (e) => { mapInstance.showLabels = e.target.checked; mapInstance.render(); });
-  $('chkMapArrows').addEventListener('change', (e) => { mapInstance.showArrows = e.target.checked; mapInstance.render(); });
-  $('chkMapTiles').addEventListener('change', (e) => { mapInstance.showTiles = e.target.checked; mapInstance.render(); });
+  $('chkMapLabels').addEventListener('change', (e) => { mapInstance.showLabels = e.target.checked; mapInstance.render(); clientsCtrl?.notifyViewChange(); });
+  $('chkMapArrows').addEventListener('change', (e) => { mapInstance.showArrows = e.target.checked; mapInstance.render(); clientsCtrl?.notifyViewChange(); });
+  $('chkMapTiles').addEventListener('change', (e) => { mapInstance.showTiles = e.target.checked; mapInstance.render(); clientsCtrl?.notifyViewChange(); });
   $('chkMapTrails').addEventListener('change', (e) => {
     mapInstance.showTrails = e.target.checked;
     if (state.timeline) replay.renderAt(state.replayTime, { updateTable: false });
+    clientsCtrl?.notifyViewChange();
   });
   $('chkMapCombatFx').addEventListener('change', (e) => {
     mapInstance.showCombatFx = e.target.checked;
     if (state.timeline) replay.renderAt(state.replayTime, { updateTable: false });
+    clientsCtrl?.notifyViewChange();
   });
   $('chkMapBarriers').addEventListener('change', (e) => {
     mapInstance.showBarriers = e.target.checked;
     if (state.timeline) replay.renderAt(state.replayTime, { updateTable: false });
+    clientsCtrl?.notifyViewChange();
   });
   $('chkMapOverlays').addEventListener('change', (e) => {
     mapInstance.showOverlays = e.target.checked;
     mapInstance.render();
+    clientsCtrl?.notifyViewChange();
   });
 
   // Wire modular panels
@@ -391,6 +398,7 @@ async function init() {
         stripIdSuffix: Boolean($('chkStripIdSuffix')?.checked),
         lastSpottedCoords: Boolean($('chkLastSpottedCoords')?.checked),
         replayTime: state.replayTime,
+        replaySpeed: state.replaySpeed,
         isPlaying: state.isPlaying,
         mapToggles: {
           labels: Boolean($('chkMapLabels')?.checked),
@@ -473,6 +481,10 @@ async function init() {
         await refreshPreview({ fitMap: false });
       }
 
+      if (Number.isFinite(Number(snap.replaySpeed))) {
+        state.replaySpeed = Number(snap.replaySpeed);
+        if ($('selReplaySpeed')) $('selReplaySpeed').value = String(snap.replaySpeed);
+      }
       if (Number.isFinite(snap.replayTime)) {
         replay.seek(snap.replayTime);
       }
@@ -494,18 +506,34 @@ async function init() {
     },
     onPlaybackCommand: (cmd) => {
       if (!cmd || typeof cmd !== 'object') return;
+      if (Number.isFinite(Number(cmd?.speed))) {
+        state.replaySpeed = Number(cmd.speed);
+        if ($('selReplaySpeed')) $('selReplaySpeed').value = String(cmd.speed);
+      }
       if (cmd.action === 'play') {
+        if (Number.isFinite(cmd.time)) replay.seek(cmd.time);
         if (!state.isPlaying) replay.start();
       } else if (cmd.action === 'pause') {
         if (state.isPlaying) replay.stop();
+        if (Number.isFinite(cmd.time)) replay.seek(cmd.time);
       } else if (cmd.action === 'seek' && Number.isFinite(cmd.time)) {
         replay.seek(cmd.time);
+      } else if (cmd.action === 'speed') {
+        // replaySpeed already applied above
       }
       clientsCtrl?.reportState({
         scenario: state.meta?.files?.datspot?.name || '',
         clock: state.replayTime,
         isPlaying: state.isPlaying,
       });
+    },
+    onCameraCommand: (cam) => {
+      if (cam && mapInstance) {
+        if (Number.isFinite(cam.centerX)) mapInstance.centerX = cam.centerX;
+        if (Number.isFinite(cam.centerY)) mapInstance.centerY = cam.centerY;
+        if (Number.isFinite(cam.zoom)) mapInstance.zoom = cam.zoom;
+        mapInstance.render();
+      }
     },
   });
 
